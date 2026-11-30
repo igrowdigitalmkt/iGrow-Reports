@@ -192,6 +192,58 @@ export async function resendMissedLeadAlerts(service: Service, options: { resolv
   return summary;
 }
 
+const MISSING_WINDOW_MS = 48 * 3_600_000;
+/** Lead muito recente ainda é tratado pelo aviso na hora (webhook); só depois disso a conferência assume. */
+const MISSING_SETTLE_MS = 10 * 60_000;
+
+/**
+ * Avisos que NUNCA foram tentados: lead que só foi gravado depois (site fora do ar, webhook perdido, conferência com a Meta) não passa pelo aviso
+ * na hora, que só vale para lead recente. Para quem recebe aviso instantâneo, os leads das últimas 48 h (e posteriores ao cadastro da pessoa) que
+ * ainda não têm nenhum registro de aviso saem em resumo, em lotes de 12. Cada lead é reservado antes do envio (restrição única): nunca duplica.
+ * Sem o WhatsApp conectado nada é reservado e a próxima execução tenta de novo.
+ */
+export async function sendMissingLeadAlerts(service: Service, options: { resolveSender?: SenderResolver; now?: Date; pause?: () => number } = {}): Promise<{ recipients: number; leads: number }> {
+  const now = options.now ?? new Date();
+  const summary = { recipients: 0, leads: 0 };
+  const rows = await service.from("lead_alert_recipients").select(RECIPIENT_COLUMNS).eq("mode", "instant").eq("active", true).is("removed_at", null).is("opted_out_at", null).limit(500);
+  if (rows.error) return summary;
+  const senders = new Map<string, MessageSender | null>();
+  let messages = 0;
+  for (const row of rows.data as RecipientRow[]) {
+    if (messages >= RESEND_MAX_MESSAGES) break;
+    const recipient = toRecipient(row);
+    const after = new Date(Math.max(now.getTime() - MISSING_WINDOW_MS, Date.parse(recipient.createdAt) || 0));
+    const leads = ((await loadAlertLeads(service, row.client_id, { after, until: new Date(now.getTime() - MISSING_SETTLE_MS), limit: 200 })) ?? []).filter(lead => matchesRecipient(recipient, lead));
+    if (!leads.length) continue;
+    const existing = await service.from("lead_alert_deliveries").select("lead_id").eq("recipient_id", recipient.id).in("lead_id", leads.map(lead => lead.id));
+    if (existing.error) continue;
+    const handled = new Set((existing.data ?? []).map(item => item.lead_id));
+    const pending = leads.filter(lead => !handled.has(lead.id));
+    if (!pending.length) continue;
+    if (!senders.has(row.agency_id)) senders.set(row.agency_id, await (options.resolveSender ?? qrSenderResolver)(row.agency_id));
+    const sender = senders.get(row.agency_id) ?? null;
+    if (!sender) continue;
+    const name = await clientName(service, row.client_id);
+    let delivered = 0;
+    for (let start = 0; start < pending.length; start += RESEND_BATCH) {
+      if (messages >= RESEND_MAX_MESSAGES) break;
+      const claimed: { lead: AlertLead; id: string }[] = [];
+      for (const lead of pending.slice(start, start + RESEND_BATCH)) {
+        const id = await claim(service, { recipientId: recipient.id, leadId: lead.id, kind: "instant", slot: null });
+        if (id) claimed.push({ lead, id });
+      }
+      if (!claimed.length) continue;
+      if (messages > 0) await wait((options.pause ?? defaultPause)());
+      messages += 1;
+      const outcome = await deliver(sender, recipient, formatDigestMessage({ clientName: name, leads: claimed.map(item => item.lead), since: new Date(claimed[0]!.lead.createdTime), timezone: recipient.timezone }));
+      for (const item of claimed) await settle(service, item.id, outcome.ok ? "sent" : "failed", outcome.ok ? null : outcome.error, 1);
+      if (outcome.ok) delivered += claimed.length; else break;
+    }
+    if (delivered) { summary.recipients += 1; summary.leads += delivered; }
+  }
+  return summary;
+}
+
 /** Mensagem de teste para uma pessoa (no máximo uma por minuto), para conferir o número antes de ligar os alertas. */
 export async function sendAlertTest(service: Service, input: { recipientId: string; clientId: string; resolveSender?: SenderResolver; now?: Date }): Promise<{ ok: true } | { ok: false; message: string }> {
   const now = input.now ?? new Date();

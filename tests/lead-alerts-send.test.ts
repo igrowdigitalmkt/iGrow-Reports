@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/modules/whatsapp-qr/server", () => ({ createQrSender: vi.fn(async () => null), getQrStatus: vi.fn(async () => ({ configured: true, state: "connected" })) }));
 
-import { notifyNewLead, optOutAlertRecipients, resendMissedLeadAlerts, runDueLeadAlerts, sendAlertTest } from "@/modules/lead-pages/alerts-send";
+import { notifyNewLead, optOutAlertRecipients, resendMissedLeadAlerts, runDueLeadAlerts, sendAlertTest, sendMissingLeadAlerts } from "@/modules/lead-pages/alerts-send";
 import type { Service } from "@/modules/lead-pages/hub-query";
 import type { MessageSender } from "@/modules/automations/sender";
 
@@ -196,6 +196,58 @@ describe("reenvio dos avisos perdidos por desconexão", () => {
     await resendMissedLeadAlerts(service, options(sender));
     expect(sent).toEqual([]);
     expect(tables.lead_alert_deliveries.find(row => row.id === "d-other")).toMatchObject({ status: "failed" });
+  });
+});
+
+describe("avisos que nunca foram tentados (lead gravado depois, com o site fora do ar)", () => {
+  it("manda em resumo o lead sem nenhum aviso registrado e não repete na rodada seguinte", async () => {
+    const seed = base();
+    seed.leads = [lead({ id: "late-1", name: "Maria Atrasada", created_time: "2026-11-05T06:43:00.000Z" }), lead({ id: "late-2", name: "João Atrasado", created_time: "2026-11-05T11:06:00.000Z" })];
+    const { service, tables } = fakeService(seed);
+    const { sender, sent } = fakeSender();
+    expect(await sendMissingLeadAlerts(service, options(sender))).toEqual({ recipients: 1, leads: 2 });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain("Maria Atrasada");
+    expect(sent[0]!.text).toContain("João Atrasado");
+    expect(tables.lead_alert_deliveries.filter(row => row.kind === "instant" && row.status === "sent")).toHaveLength(2);
+    expect(await sendMissingLeadAlerts(service, options(sender))).toEqual({ recipients: 0, leads: 0 });
+    expect(sent).toHaveLength(1);
+  });
+  it("não repete lead que já teve aviso (enviado ou falho) nem lead muito recente, nem anterior ao cadastro da pessoa", async () => {
+    const seed = base();
+    seed.leads = [
+      lead({ id: "ok", created_time: "2026-11-05T10:00:00.000Z" }), lead({ id: "had-sent", created_time: "2026-11-05T09:00:00.000Z" }), lead({ id: "had-failed", created_time: "2026-11-05T09:30:00.000Z" }),
+      lead({ id: "too-new", created_time: "2026-11-05T12:55:00.000Z" }), lead({ id: "before-recipient", created_time: "2026-11-03T10:00:00.000Z" }),
+    ];
+    seed.lead_alert_deliveries = [
+      { id: "d1", recipient_id: "r1", lead_id: "had-sent", kind: "instant", status: "sent", error: null, created_at: "2026-11-05T09:01:00.000Z" },
+      { id: "d2", recipient_id: "r1", lead_id: "had-failed", kind: "instant", status: "failed", error: "número sem WhatsApp", created_at: "2026-11-05T09:31:00.000Z" },
+    ];
+    const { service } = fakeService(seed);
+    const { sender, sent } = fakeSender();
+    expect(await sendMissingLeadAlerts(service, options(sender))).toEqual({ recipients: 1, leads: 1 });
+    expect(sent[0]!.text).not.toContain("Eduardo Melo".repeat(2));
+    expect((sent[0]!.text.match(/\*Eduardo Melo\*/g) ?? []).length).toBe(1);
+  });
+  it("respeita filtro de campanha, pausa e o modo em horários; sem WhatsApp conectado nada é reservado", async () => {
+    const seed = base();
+    seed.leads = [lead({ id: "l1", created_time: "2026-11-05T10:00:00.000Z" })];
+    seed.lead_alert_recipients = [recipient({ id: "r1" }), recipient({ id: "other", campaign_ids: ["999"], phone: "+5591911110001" }), recipient({ id: "off", active: false, phone: "+5591911110002" }), recipient({ id: "digest", mode: "scheduled", send_times: ["18:00"], phone: "+5591911110003" })];
+    const { service, tables } = fakeService(seed);
+    expect(await sendMissingLeadAlerts(service, options(null))).toEqual({ recipients: 0, leads: 0 });
+    expect(tables.lead_alert_deliveries).toEqual([]);
+    const { sender, sent } = fakeSender();
+    await sendMissingLeadAlerts(service, options(sender));
+    expect(sent.map(item => item.phone)).toEqual(["+5591980748371"]);
+  });
+  it("se o envio falhar, o lead fica como falha e não é reenviado como se fosse novo", async () => {
+    const seed = base();
+    seed.leads = [lead({ id: "l1", created_time: "2026-11-05T10:00:00.000Z" })];
+    const { service, tables } = fakeService(seed);
+    const failing = fakeSender(true);
+    expect(await sendMissingLeadAlerts(service, options(failing.sender))).toEqual({ recipients: 0, leads: 0 });
+    expect(tables.lead_alert_deliveries[0]).toMatchObject({ lead_id: "l1", status: "failed" });
+    expect(await sendMissingLeadAlerts(service, options(failing.sender))).toEqual({ recipients: 0, leads: 0 });
   });
 });
 

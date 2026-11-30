@@ -3,7 +3,7 @@ import { authorizeWorkerRequest } from "@/modules/integrations/worker-auth";
 import { runDueAutomations } from "@/modules/automations/runner";
 import { createQrSender } from "@/modules/whatsapp-qr/server";
 import { sendOfficialPdf } from "@/modules/automations/official-sender";
-import { resendMissedLeadAlerts, runDueLeadAlerts } from "@/modules/lead-pages/alerts-send";
+import { resendMissedLeadAlerts, runDueLeadAlerts, sendMissingLeadAlerts } from "@/modules/lead-pages/alerts-send";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -31,7 +31,10 @@ export async function GET(request: Request) {
     // Quando o WhatsApp volta, reenvia em resumo os avisos que falharam por desconexão (últimos 21 dias, em lotes por rodada).
     const leadResend = await resendMissedLeadAlerts(service).catch(() => null);
     if (leadResend?.recipients) console.info("lead-alerts-resend", leadResend);
-    return Response.json({ ...summary, leadAlerts, leadResend }, { headers });
+    // Leads que só foram gravados depois (site fora do ar, webhook perdido) e nunca tiveram aviso tentado.
+    const leadMissing = await sendMissingLeadAlerts(service).catch(() => null);
+    if (leadMissing?.recipients) console.info("lead-alerts-missing", leadMissing);
+    return Response.json({ ...summary, leadAlerts, leadResend, leadMissing }, { headers });
   } catch {
     console.error("report-automations-failed");
     return Response.json({ error: "Não foi possível executar os agendamentos." }, { status: 500, headers });
