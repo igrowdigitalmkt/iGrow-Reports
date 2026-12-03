@@ -13,6 +13,8 @@ export type MessageContext = {
   balance?: BalanceSummary | null;
   /** Texto escrito pela IA e aprovado pelo responsável, usado em {{analise_ia}}. */
   aiText?: string | null;
+  /** Investido em outras janelas ({{investimento_mes}}, {{investimento_30}}…), por chave. Ausente = "—". */
+  spendWindows?: Record<string, number | null> | null;
 };
 
 export type MessageVariable = { key: string; label: string; group: "Geral" | "Investimento" | "Alcance" | "Resultados" | "Custos" };
@@ -26,6 +28,8 @@ export const MESSAGE_VARIABLES: MessageVariable[] = [
   { key: "link_painel", label: "Link do painel", group: "Geral" },
   { key: "analise_ia", label: "Análise escrita por IA (o envio espera a sua aprovação)", group: "Geral" },
   { key: "investimento", label: "Valor investido", group: "Investimento" },
+  { key: "investimento_mes", label: "Investido no mês", group: "Investimento" },
+  { key: "investimento_30", label: "Investido nos últimos 30 dias", group: "Investimento" },
   { key: "receita", label: "Receita das compras", group: "Investimento" },
   { key: "roas", label: "ROAS", group: "Investimento" },
   { key: "saldo", label: "Saldo disponível", group: "Investimento" },
@@ -51,7 +55,32 @@ export const MESSAGE_VARIABLES: MessageVariable[] = [
 ];
 
 const KNOWN = new Set(MESSAGE_VARIABLES.map(variable => variable.key));
-const PATTERN = /\{\{\s*([a-z_]+)\s*\}\}/gi;
+const PATTERN = /\{\{\s*([a-z0-9_]+)\s*\}\}/gi;
+/** Maior janela de "últimos N dias" aceita em {{investimento_N}}. */
+export const MAX_SPEND_WINDOW_DAYS = 365;
+const DAYS_WINDOW = /^investimento_([1-9]\d{0,2})$/;
+const isKnown = (key: string) => KNOWN.has(key) || isSpendWindowKey(key);
+
+/** {{investimento_mes}} ou {{investimento_N}} com N de 1 a 365. */
+export function isSpendWindowKey(key: string): boolean {
+  if (key === "investimento_mes") return true;
+  const days = DAYS_WINDOW.exec(key);
+  return !!days && Number(days[1]) <= MAX_SPEND_WINDOW_DAYS;
+}
+
+/**
+ * Período de cada janela de investimento usada na mensagem, terminando no último dia do relatório:
+ * {{investimento_mes}} = do dia 1º daquele mês até ele; {{investimento_30}} = os 30 dias que terminam nele.
+ */
+export function spendWindowsOf(template: string, reportDateTo: string): Array<{ key: string; dateFrom: string; dateTo: string }> {
+  return usedVariables(template).filter(isSpendWindowKey).map(key => {
+    if (key === "investimento_mes") return { key, dateFrom: `${reportDateTo.slice(0, 8)}01`, dateTo: reportDateTo };
+    const days = Number(DAYS_WINDOW.exec(key)![1]);
+    const start = new Date(`${reportDateTo}T12:00:00Z`);
+    start.setUTCDate(start.getUTCDate() - (days - 1));
+    return { key, dateFrom: start.toISOString().slice(0, 10), dateTo: reportDateTo };
+  });
+}
 const OPT_OUT = "\n\n_Para não receber mais estas mensagens, responda PARAR._";
 
 export type TemplateChannel = "whatsapp" | "whatsapp_pdf" | "email";
@@ -106,11 +135,11 @@ export const SYSTEM_TEMPLATES: SystemTemplate[] = [
 ];
 
 export function unknownVariables(template: string) {
-  return [...new Set([...template.matchAll(PATTERN)].map(match => match[1].toLowerCase()).filter(key => !KNOWN.has(key)))];
+  return [...new Set([...template.matchAll(PATTERN)].map(match => match[1].toLowerCase()).filter(key => !isKnown(key)))];
 }
 
 export function usedVariables(template: string) {
-  return [...new Set([...template.matchAll(PATTERN)].map(match => match[1].toLowerCase()).filter(key => KNOWN.has(key)))];
+  return [...new Set([...template.matchAll(PATTERN)].map(match => match[1].toLowerCase()).filter(key => isKnown(key)))];
 }
 
 const brDate = (value: string) => value.split("-").reverse().join("/");
@@ -174,6 +203,7 @@ export function messageValues(context: MessageContext): Record<string, string> {
     // Na prévia o texto ainda não existe: ele é escrito no envio e só sai depois da aprovação.
     analise_ia: context.aiText?.trim() || "[Análise escrita por IA no momento do envio, enviada só depois da sua aprovação]",
     investimento: format.money(summary.spend),
+    ...Object.fromEntries(Object.entries(context.spendWindows ?? {}).map(([key, value]) => [key, format.money(value)])),
     saldo: balanceText(context.balance),
     receita: format.money(revenue),
     roas: format.ratio(roas),
@@ -202,11 +232,11 @@ export function messageValues(context: MessageContext): Record<string, string> {
 // Unknown variables stay visible as typed so a typo is noticed in the preview.
 export function renderMessage(template: string, context: MessageContext) {
   const values = messageValues(context);
-  return template.replace(PATTERN, (whole, key: string) => values[key.toLowerCase()] ?? whole).replace(/\n{3,}/g, "\n\n").trim();
+  return template.replace(PATTERN, (whole, key: string) => values[key.toLowerCase()] ?? (isSpendWindowKey(key.toLowerCase()) ? "—" : whole)).replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // `platform`: nome da plataforma da conta (Meta Ads, Google Ads…). Com mais de uma plataforma, cada uma ganha o seu título.
-export type AccountBlock = { name: string; data: AnalyticsDashboardData | null; balance?: BalanceSummary | null; platform?: string };
+export type AccountBlock = { name: string; data: AnalyticsDashboardData | null; balance?: BalanceSummary | null; platform?: string; spendWindows?: Record<string, number | null> | null };
 
 // Variáveis que descrevem a conversa (quem, qual período) e não os números de uma conta.
 const FRAME_KEYS = new Set(["nome", "cliente", "periodo", "equipe", "link_painel", "analise_ia"]);
@@ -215,14 +245,14 @@ const FRAME_KEYS = new Set(["nome", "cliente", "periodo", "equipe", "link_painel
  * Mensagem com um bloco por conta de anúncios. A saudação (parágrafos antes do primeiro número) e o
  * fechamento (depois do último) saem uma vez; o miolo com os números se repete para cada conta, com o nome dela.
  */
-export function renderSeparatedMessage(template: string, context: Omit<MessageContext, "data" | "balance">, accounts: AccountBlock[]) {
+export function renderSeparatedMessage(template: string, context: Omit<MessageContext, "data" | "balance" | "spendWindows">, accounts: AccountBlock[]) {
   const paragraphs = template.split(/\n{2,}/);
   const isMetric = (paragraph: string) => usedVariables(paragraph).some(key => !FRAME_KEYS.has(key));
   const first = paragraphs.findIndex(isMetric);
   const last = paragraphs.length - 1 - [...paragraphs].reverse().findIndex(isMetric);
   const lead = accounts[0]?.data ?? null;
-  if (first < 0 || accounts.length < 2) return renderMessage(template, { ...context, data: lead, balance: accounts[0]?.balance });
-  const render = (parts: string[], block: AccountBlock) => renderMessage(parts.join("\n\n"), { ...context, data: block.data, balance: block.balance });
+  if (first < 0 || accounts.length < 2) return renderMessage(template, { ...context, data: lead, balance: accounts[0]?.balance, spendWindows: accounts[0]?.spendWindows });
+  const render = (parts: string[], block: AccountBlock) => renderMessage(parts.join("\n\n"), { ...context, data: block.data, balance: block.balance, spendWindows: block.spendWindows });
   const head = paragraphs.slice(0, first), middle = paragraphs.slice(first, last + 1), tail = paragraphs.slice(last + 1);
   const manyPlatforms = new Set(accounts.map(block => block.platform).filter(Boolean)).size > 1;
   return [

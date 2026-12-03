@@ -24,11 +24,11 @@ export function MessageComposer({ value, onChange, rows = 12, label = "Texto da 
     <div className="variable-groups">{GROUPS.map(group => <div key={group} className="variable-group">
       <span>{group}</span>
       <div>{MESSAGE_VARIABLES.filter(variable => variable.group === group).map(variable =>
-        <button key={variable.key} type="button" className="variable-chip" title={`Insere {{${variable.key}}}`} onClick={() => insert(variable.key)}>{variable.label}</button>)}</div>
+        <button key={variable.key} type="button" className="variable-chip" title={variable.key === "investimento_30" ? "Insere {{investimento_30}}. Troque o 30 por outro número de dias (de 1 a 365), por exemplo {{investimento_15}}." : `Insere {{${variable.key}}}`} onClick={() => insert(variable.key)}>{variable.label}</button>)}</div>
     </div>)}</div>
     <textarea ref={textarea} className="input automation-message" rows={rows} value={value} maxLength={4000} onChange={event => onChange(event.target.value)} aria-label={label} />
     <div className="automation-message-foot">
-      {unknown.length ? <span className="is-warn"><CircleAlert size={14} />Variável desconhecida: {unknown.map(key => `{{${key}}}`).join(", ")}</span> : <span>Use *asteriscos* para negrito e _sublinhados_ para itálico, como no WhatsApp.</span>}
+      {unknown.length ? <span className="is-warn"><CircleAlert size={14} />Variável desconhecida: {unknown.map(key => `{{${key}}}`).join(", ")}</span> : <span>Use *asteriscos* para negrito e _sublinhados_ para itálico, como no WhatsApp. {"{{investimento_30}}"} aceita outro número de dias, como {"{{investimento_15}}"}.</span>}
       <span>{value.length}/4000</span>
     </div>
   </div>;

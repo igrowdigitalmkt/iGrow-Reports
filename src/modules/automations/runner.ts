@@ -8,7 +8,7 @@ import { loadGoogleSections } from "@/modules/google-ads/provider";
 import { PLATFORM_INFO, type PlatformKey } from "@/modules/platforms/registry";
 import type { Database, ReportAutomationRow, ReportAutomationRunRow } from "@/types/database";
 import { getAgencyBillingAccess, RESTRICTED_RUN_MESSAGE, UNVERIFIED_RETRY_WINDOW_MS, UNVERIFIED_RUN_MESSAGE } from "@/modules/billing/access";
-import { renderMessage, renderSeparatedMessage, usedVariables, type AccountBlock } from "./message";
+import { renderMessage, renderSeparatedMessage, spendWindowsOf, usedVariables, type AccountBlock } from "./message";
 import { summarizeBalance } from "@/modules/meta/balance";
 import { getClientAccountBilling, refreshMetaDashboardScope } from "@/modules/meta/server";
 import { localDate, nextRunAt, resolvePeriod } from "./schedule";
@@ -136,6 +136,8 @@ export async function executeAutomation(service: Service, automation: ReportAuto
       if (loaded.some(item => !item)) return await finish("failed", { error_message: "Não foi possível ler os números de uma das contas do cliente." });
       perAccount = loaded.filter(item => item !== null);
     }
+    // A Meta já separada por conta antes de juntar o Google (consolidada vira um bloco "Todas as contas").
+    const metaSeparated = perAccount !== null;
     if (google.sections.length) {
       // Com mais de uma plataforma, cada plataforma e cada conta ganham o próprio bloco (a Meta consolidada vira um bloco só).
       const meta: ReportBlock[] = perAccount ?? (data.accounts.length ? [{ id: data.accounts[0].id, name: data.accounts.length === 1 ? data.accounts[0].name : "Todas as contas", data, platform: "meta" }] : []);
@@ -171,9 +173,29 @@ export async function executeAutomation(service: Service, automation: ReportAuto
     const billing = usedVariables(automation.message_template).includes("saldo")
       ? await getClientAccountBilling({ agencyId: automation.agency_id, clientId: automation.client_id }).catch(() => null) : null;
     const balance = billing ? summarizeBalance(billing) : null;
-    const blocks: AccountBlock[] | null = perAccount && perAccount.map(account => ({
+    // {{investimento_mes}} e {{investimento_N}}: o investido em outras janelas, terminando no último dia do relatório. Falha de leitura mostra "—".
+    const windows = spendWindowsOf(automation.message_template, run.period.dateTo);
+    const metaSpend = async (window: { dateFrom: string; dateTo: string }, accountIds: string[] | null): Promise<number | null> => {
+      const { data: windowPayload, error } = accountIds
+        ? await service.rpc("service_client_analytics_accounts", { p_client_id: automation.client_id, p_date_from: window.dateFrom, p_date_to: window.dateTo, p_account_ids: accountIds })
+        : await service.rpc("service_client_analytics", { p_client_id: automation.client_id, p_date_from: window.dateFrom, p_date_to: window.dateTo });
+      return error || !windowPayload ? null : normalizeClientAnalytics(windowPayload).summary.spend ?? 0;
+    };
+    const googleWindows = new Map(await Promise.all(windows.map(async window => [window.key, google.sections.length
+      ? await (options.loadGoogle ?? loadGoogleSections)({ service, agencyId: automation.agency_id, clientId: automation.client_id, dateFrom: window.dateFrom, dateTo: window.dateTo, fresh: true }).catch(() => null)
+      : null] as const)));
+    const windowSpend = async (block: ReportBlock | null): Promise<Record<string, number | null>> => Object.fromEntries(await Promise.all(windows.map(async window => {
+      if (block?.platform === "google") {
+        const section = googleWindows.get(window.key)?.sections.find(item => item.id === block.id);
+        return [window.key, section ? section.data.summary.spend ?? 0 : null] as const;
+      }
+      return [window.key, await metaSpend(window, block && metaSeparated ? [block.id] : null).catch(() => null)] as const;
+    })));
+    const spendWindows = windows.length && !perAccount ? await windowSpend(null) : null;
+    const blocks: AccountBlock[] | null = perAccount && await Promise.all(perAccount.map(async account => ({
       name: account.name, platform: PLATFORM_INFO[account.platform].label, data: account.data, balance: account.platform === "meta" && billing ? summarizeBalance(billing.filter(item => item.accountId === account.id)) : null,
-    }));
+      spendWindows: windows.length ? await windowSpend(account) : null,
+    })));
     const dashboardUrl = options.appUrl ? `${options.appUrl}/cliente/${automation.client_id}` : null;
     // Conta do Google que não respondeu: o cliente recebe o resto do relatório e um aviso, sem silêncio.
     const note = google.failures.length ? `
@@ -181,7 +203,7 @@ export async function executeAutomation(service: Service, automation: ReportAuto
 ⚠️ Não foi possível ler o Google Ads agora (${google.failures.map(failure => failure.name).join(", ")}).` : "";
     const compose = (recipientName: string, aiText: string | null) => (blocks
       ? renderSeparatedMessage(automation.message_template, { clientName: client.name, workspaceName: agency?.name ?? null, aiText, dashboardUrl, recipientName }, blocks)
-      : renderMessage(automation.message_template, { clientName: client.name, workspaceName: agency?.name ?? null, data, balance, aiText, dashboardUrl, recipientName })) + note;
+      : renderMessage(automation.message_template, { clientName: client.name, workspaceName: agency?.name ?? null, data, balance, spendWindows, aiText, dashboardUrl, recipientName })) + note;
     const aiText: string | null = options.approval?.aiText ?? null;
     if (!aiText && usedVariables(automation.message_template).includes("analise_ia")) {
       // A IA escreve uma vez por execução e nada sai antes de o responsável aprovar o texto.

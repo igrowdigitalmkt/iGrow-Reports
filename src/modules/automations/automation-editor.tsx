@@ -9,7 +9,7 @@ import type { SendableRecipient } from "@/modules/whatsapp/send-report-dialog";
 import type { ReportFrequency, ReportPeriodKey } from "@/types/database";
 import { getDemoClientAnalytics } from "@/modules/client-portal/demo-analytics";
 import { previewAutomationDataAction, saveAutomationAction } from "./actions";
-import { renderMessage, SYSTEM_TEMPLATES } from "./message";
+import { isSpendWindowKey, renderMessage, SYSTEM_TEMPLATES, usedVariables } from "./message";
 import { MessageComposer } from "@/modules/templates/message-composer";
 import { SaveTemplateButton, TemplatePicker } from "@/modules/templates/template-tools";
 import type { SavedTemplate } from "@/modules/templates/types";
@@ -44,7 +44,7 @@ export function AutomationEditor({ draft: initial, clients, recipients, timezone
   const [draft, setDraft] = useState(initial);
   const [error, setError] = useState("");
   const [saving, startSaving] = useTransition();
-  const [preview, setPreview] = useState<{ key: string; data: AnalyticsDashboardData | null; error?: string } | null>(null);
+  const [preview, setPreview] = useState<{ key: string; data: AnalyticsDashboardData | null; spendWindows?: Record<string, number | null>; error?: string } | null>(null);
   const [savedTemplates, setSavedTemplates] = useState(templates);
   const [groups, setGroups] = useState<Array<{ id: string; subject: string; size: number | null }> | null>(null);
   const [groupError, setGroupError] = useState("");
@@ -60,17 +60,20 @@ export function AutomationEditor({ draft: initial, clients, recipients, timezone
   const clientRecipients = recipients.filter(recipient => recipient.clientId === draft.clientId);
   const selectedIds = draft.targets.flatMap(target => target.recipientId ? [target.recipientId] : []);
   const firstRecipient = clientRecipients.find(recipient => selectedIds.includes(recipient.id));
-  const previewKey = `${draft.clientId}:${draft.periodKey}`;
+  // Janelas de investimento usadas na mensagem ({{investimento_mes}}, {{investimento_30}}…) entram na prévia com números reais.
+  const spendKeys = usedVariables(draft.messageTemplate).filter(isSpendWindowKey).sort().slice(0, 10);
+  const spendKeyList = spendKeys.join(",");
+  const previewKey = `${draft.clientId}:${draft.periodKey}:${spendKeyList}`;
 
   useEffect(() => {
     if (!draft.clientId) return;
     let cancelled = false;
-    const load = demo ? Promise.resolve({ success: true as const, data: getDemoClientAnalytics() }) : previewAutomationDataAction({ clientId: draft.clientId, periodKey: draft.periodKey });
+    const load = demo ? Promise.resolve({ success: true as const, data: getDemoClientAnalytics() }) : previewAutomationDataAction({ clientId: draft.clientId, periodKey: draft.periodKey, spendKeys: spendKeyList ? spendKeyList.split(",") : [] });
     load.then(result => {
-      if (!cancelled) setPreview({ key: previewKey, data: "data" in result ? result.data ?? null : null, error: "error" in result ? result.error : undefined });
+      if (!cancelled) setPreview({ key: previewKey, data: "data" in result ? result.data ?? null : null, spendWindows: "spendWindows" in result ? result.spendWindows : undefined, error: "error" in result ? result.error : undefined });
     });
     return () => { cancelled = true; };
-  }, [draft.clientId, draft.periodKey, previewKey, demo]);
+  }, [draft.clientId, draft.periodKey, spendKeyList, previewKey, demo]);
 
   // Groups come live from the connected number; saved groups stay listed even if the fetch fails.
   useEffect(() => {
@@ -86,7 +89,7 @@ export function AutomationEditor({ draft: initial, clients, recipients, timezone
   const loading = preview?.key !== previewKey;
   const qrRendered = renderMessage(draft.messageTemplate, {
     clientName: client?.name ?? "Cliente", recipientName: firstRecipient?.name ?? "Maria", workspaceName,
-    dashboardUrl: appUrl ? `${appUrl}/cliente/${draft.clientId}` : null, data: loading ? null : preview?.data ?? null,
+    dashboardUrl: appUrl ? `${appUrl}/cliente/${draft.clientId}` : null, data: loading ? null : preview?.data ?? null, spendWindows: loading ? null : preview?.spendWindows ?? null,
   });
   const brDate = (value: string) => value.split("-").reverse().join("/");
   const periodText = preview?.data ? `${brDate(preview.data.dateFrom)} a ${brDate(preview.data.dateTo)}` : PERIOD_LABELS[draft.periodKey].toLowerCase();

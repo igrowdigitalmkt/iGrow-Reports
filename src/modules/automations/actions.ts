@@ -9,7 +9,7 @@ import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { createQrSender } from "@/modules/whatsapp-qr/server";
 import { executeAutomation } from "./runner";
 import { sendOfficialPdf } from "./official-sender";
-import { unknownVariables } from "./message";
+import { spendWindowsOf, unknownVariables } from "./message";
 import { localDate, nextRunAt, resolvePeriod } from "./schedule";
 
 const PERIODS = ["yesterday", "last_7d", "last_14d", "last_30d", "this_month", "last_month"] as const;
@@ -132,13 +132,17 @@ export async function deleteAutomationAction(input: unknown) {
 
 // Real numbers for the live preview: the same period the next send would use.
 export async function previewAutomationDataAction(input: unknown) {
-  const parsed = z.object({ clientId: uuid, periodKey: z.enum(PERIODS) }).safeParse(input);
+  const parsed = z.object({ clientId: uuid, periodKey: z.enum(PERIODS), spendKeys: z.array(z.string().max(20)).max(10).optional() }).safeParse(input);
   if (!parsed.success) return { error: "Escolha o cliente e o período." };
   const context = await requireAgencyContext();
   const { dateFrom, dateTo } = resolvePeriod(parsed.data.periodKey, localDate(new Date(), context.agency.timezone || "America/Sao_Paulo"));
   try {
     const data = await getClientAnalytics(context.supabase, parsed.data.clientId, dateFrom, dateTo);
-    return { success: true as const, data };
+    // {{investimento_mes}} e {{investimento_N}} na prévia: o investido em cada janela, terminando no último dia do relatório.
+    const windows = spendWindowsOf((parsed.data.spendKeys ?? []).map(key => `{{${key}}}`).join(" "), dateTo);
+    const spendWindows = Object.fromEntries(await Promise.all(windows.map(async window => [window.key,
+      await getClientAnalytics(context.supabase, parsed.data.clientId, window.dateFrom, window.dateTo).then(result => result.summary.spend ?? 0, () => null)] as const)));
+    return { success: true as const, data, spendWindows };
   } catch {
     return { error: "Não foi possível carregar os números deste cliente para a prévia." };
   }
