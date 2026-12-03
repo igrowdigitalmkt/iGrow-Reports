@@ -85,3 +85,14 @@ describe("nome dos leads nos agendamentos", () => {
     expect(MESSAGE_VARIABLES.find(variable => variable.key === "custo_lead")?.label).toBe("Custo por lead de formulário");
   });
 });
+
+describe("alcance no agendamento", () => {
+  it("relatório de um dia e uma conta usa o alcance do dia quando falta o agregado", () => {
+    const demo = getDemoClientAnalytics();
+    const day = { date: "2026-12-02", values: { ...demo.daily[0]!.values, reach: 22339, frequency: 1.2058 } };
+    const data = { ...demo, dateFrom: "2026-12-02", dateTo: "2026-12-02", selectedAccountIds: ["a1"], daily: [day], summary: { ...demo.summary, reach: null, frequency: null } };
+    expect(renderMessage("{{alcance}} · {{frequencia}}", { clientName: "A", data })).toBe("22.339 · 1,21");
+    // Duas contas: o alcance diário não pode ser somado, continua "—".
+    expect(renderMessage("{{alcance}}", { clientName: "A", data: { ...data, selectedAccountIds: ["a1", "a2"] } })).toBe("—");
+  });
+});

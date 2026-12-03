@@ -155,7 +155,10 @@ export async function executeAutomation(service: Service, automation: ReportAuto
     }
     // A análise da IA só usa números confirmados pela Meta para o recorte exato (cada conta, ou todas somadas).
     // Sem agregado confirmado, o envio pede a confirmação à Meta aqui mesmo antes de gerar o texto.
-    if (!options.approval && !options.generateSummary && usedVariables(automation.message_template).includes("analise_ia")) {
+    // Alcance e frequência do período também só existem no agregado (alcances diários não se somam): sem ele a mensagem mostraria "—".
+    const used = usedVariables(automation.message_template);
+    const needsAggregate = (!options.approval && !options.generateSummary && used.includes("analise_ia")) || used.includes("alcance") || used.includes("frequencia");
+    if (needsAggregate) {
       const confirm = async (part: AnalyticsData, accountIds: string[] | null): Promise<AnalyticsData> => {
         if (part.metaAggregate?.confirmed || part.coverage.status !== "complete") return part;
         try {
@@ -166,7 +169,7 @@ export async function executeAutomation(service: Service, automation: ReportAuto
           return again ? normalizeClientAnalytics(again) : part;
         } catch { return part; }
       };
-      if (perAccount) perAccount = await Promise.all(perAccount.map(async account => ({ ...account, data: await confirm(account.data, [account.id]) })));
+      if (perAccount) perAccount = await Promise.all(perAccount.map(async account => account.platform === "meta" ? { ...account, data: await confirm(account.data, [account.id]) } : account));
       else data = await confirm(data, null);
     }
     // The balance is read live from Meta only when the message shows it.

@@ -179,6 +179,8 @@ export function messageValues(context: MessageContext): Record<string, string> {
   const data = context.data;
   const format = formatters(data?.currency ?? null);
   const summary = data?.summary ?? {};
+  // Um dia e uma conta: o alcance do dia é o alcance do período (sem somar dias nem contas), mesmo sem o agregado da Meta.
+  const singleDay = data && data.dateFrom === data.dateTo && data.selectedAccountIds.length === 1 && data.daily.length === 1 ? data.daily[0]!.values : null;
   const results = data ? resultCostBreakdown(summary, data.campaigns.map(campaign => ({
     values: campaign.values, level: "campaign" as const, id: campaign.id, accountId: campaign.accountId,
   }))).sort((a, b) => b.value - a.value) : [];
@@ -210,8 +212,8 @@ export function messageValues(context: MessageContext): Record<string, string> {
     cpm: format.money(summary.cpm),
     cpc: format.money(summary.cpc_link),
     impressoes: format.integer(summary.impressions),
-    alcance: format.integer(summary.reach),
-    frequencia: format.decimal(summary.frequency),
+    alcance: format.integer(summary.reach ?? singleDay?.reach),
+    frequencia: format.decimal(summary.frequency ?? singleDay?.frequency),
     cliques: format.integer(summary.link_clicks),
     ctr: format.percent(summary.ctr_link),
     resultados: list,
