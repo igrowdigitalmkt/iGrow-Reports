@@ -27,7 +27,7 @@ import {
 import { coveringCollectionRun, normalizeInsightSlice, periodInsightMetrics, splitCollectionRange, validateCollectionRange } from "./collection";
 
 import { parseFundingAmount } from "./billing";
-import { adBelongsToAccounts, toAdResults, toCampaignCreative, type CampaignCreative, type MetaCampaignAd } from "./creatives";
+import { adBelongsToAccounts, sumTodayCampaigns, toCampaignCreative, type CampaignCreative, type MetaCampaignAd } from "./creatives";
 import { liveDeliveryStatuses, liveRawDeliveryStates, type LiveDeliveryState } from "./delivery";
 import { META_ANALYTICS_MAX_AGE_MS, META_ANALYTICS_VERSION, META_ATTRIBUTION_REFRESH_DAYS, META_DETAIL_RETENTION_DAYS } from "./analytics-contract";
 import { applyProviderResults, hasOverlappingMetaSelection, insightActionTypes, periodInsightValues, selectedPeriodInsightRows, sumPeriodInsightValues } from "./insight-values";
@@ -367,15 +367,19 @@ export async function getClientCampaignCreatives(input: { agencyId: string; clie
   }));
 }
 
-export type LeadAdContext = { adName: string | null; adsetName: string | null; campaignId: string | null; campaignName: string | null; postUrl: string | null; today: { leads: number; spend: number } | null };
+export type LeadAdContext = {
+  adName: string | null; adsetName: string | null; campaignId: string | null; campaignName: string | null; postUrl: string | null;
+  /** Hoje, somando todas as contas do cliente: investido em todas as campanhas, cadastros, e custo por cadastro só com o gasto das campanhas de cadastro. */
+  today: { leads: number; spend: number; leadSpend: number } | null;
+};
 type LeadAd = MetaCampaignAd & { campaign_id?: string; campaign?: { name?: string }; adset?: { name?: string } };
 
 /**
- * Anúncio de um lead (nome, campanha, link do post) e os números de hoje da campanha, para o aviso de lead novo. Só leitura.
- * Só anúncios das contas vinculadas ao cliente; organização com acesso restrito ou qualquer falha devolve null (o aviso sai sem essas linhas).
+ * Para o aviso de lead novo: o anúncio do lead (nome, campanha, link do post) e os números de hoje do cliente. Só leitura.
+ * Só anúncios e contas vinculados ao cliente; organização com acesso restrito ou qualquer falha devolve null (o aviso sai sem essas linhas).
  */
-export async function getLeadAdContext(input: { agencyId: string; clientId: string; adId: string }): Promise<LeadAdContext | null> {
-  if (!/^\d+$/.test(input.adId)) return null;
+export async function getLeadAdContext(input: { agencyId: string; clientId: string; adId: string | null }): Promise<LeadAdContext | null> {
+  const adId = input.adId && /^\d+$/.test(input.adId) ? input.adId : null;
   try {
     await ensurePaidOperation(input.agencyId);
     const { service, apiVersion } = operationalDependencies();
@@ -384,17 +388,19 @@ export async function getLeadAdContext(input: { agencyId: string; clientId: stri
     const ids = (links ?? []).map(link => link.ad_account_id);
     if (!ids.length) return null;
     const { data: accounts } = await service.from("meta_ad_accounts").select("external_id").eq("agency_id", input.agencyId).in("id", ids);
-    const allowed = (accounts ?? []).map(account => account.external_id);
+    const allowed = (accounts ?? []).map(account => account.external_id).filter(id => /^act_\d+$/.test(id));
+    if (!allowed.length) return null;
     const token = await loadAccessToken(service, input.agencyId, integration.id, connection.id);
     const client = new MetaClient({ accessToken: token, apiVersion });
-    const [ad] = await client.getObjects<LeadAd>([input.adId], "id,name,account_id,campaign_id,campaign{name},adset{name},creative{effective_object_story_id,instagram_permalink_url}");
-    if (!ad || !adBelongsToAccounts(ad, allowed)) return null;
-    const campaignId = ad.campaign_id && /^\d+$/.test(ad.campaign_id) ? ad.campaign_id : null;
-    const today = campaignId ? toAdResults((await client.getCampaignTodayInsights(campaignId).catch(() => null)) ?? undefined) : null;
-    const creative = toCampaignCreative(ad);
+    const [ads, todayRows] = await Promise.all([
+      adId ? client.getObjects<LeadAd>([adId], "id,name,account_id,campaign_id,campaign{name},adset{name},creative{effective_object_story_id,instagram_permalink_url}").catch(() => []) : Promise.resolve([]),
+      Promise.all(allowed.map(account => client.getAccountTodayCampaigns(account))).then(lists => lists.flat()).catch(() => null),
+    ]);
+    const ad = ads[0] && adBelongsToAccounts(ads[0], allowed) ? ads[0] : null;
+    const campaignId = ad?.campaign_id && /^\d+$/.test(ad.campaign_id) ? ad.campaign_id : null;
     return {
-      adName: ad.name?.slice(0, 300) || null, adsetName: ad.adset?.name?.slice(0, 300) || null, campaignId, campaignName: ad.campaign?.name?.slice(0, 300) || null,
-      postUrl: creative.postUrl, today: today ? { leads: today.leads, spend: today.spend } : null,
+      adName: ad?.name?.slice(0, 300) || null, adsetName: ad?.adset?.name?.slice(0, 300) || null, campaignId, campaignName: ad?.campaign?.name?.slice(0, 300) || null,
+      postUrl: ad ? toCampaignCreative(ad).postUrl : null, today: todayRows ? sumTodayCampaigns(todayRows) : null,
     };
   } catch { return null; }
 }

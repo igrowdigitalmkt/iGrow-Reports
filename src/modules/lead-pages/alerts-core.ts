@@ -94,8 +94,8 @@ export type InstantExtras = {
   isOrganic?: boolean | null;
   /** Anúncio e post vindos da Meta pelo código do anúncio. */
   adName?: string | null; postUrl?: string | null;
-  /** Números de hoje da campanha do lead (Meta). */
-  today?: { leads: number; spend: number } | null;
+  /** Números de hoje do cliente (Meta, todas as contas): investido em tudo, cadastros e gasto só das campanhas de cadastro. */
+  today?: { leads: number; spend: number; leadSpend?: number } | null;
 };
 
 const brl = (value: number) => `R$ ${value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -165,7 +165,7 @@ export function formatInstantMessage(input: { clientName: string; lead: AlertLea
   if (extras.today && extras.today.spend > 0) {
     const { leads, spend } = extras.today;
     lines.push("", "📊 *HOJE*", `• ${leads} ${leads === 1 ? "cadastro" : "cadastros"}`, `• ${brl(spend)} investidos`);
-    if (leads > 0) lines.push(`• ${brl(spend / leads)} por cadastro`);
+    if (leads > 0) lines.push(`• ${brl((extras.today.leadSpend ?? spend) / leads)} por cadastro`);
   }
   return lines.join("\n");
 }

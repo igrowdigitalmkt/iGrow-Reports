@@ -42,3 +42,15 @@ describe("criativos de campanha", () => {
     expect(adBelongsToAccounts({}, ["act_3495961267209134"])).toBe(false);
   });
 });
+
+describe("números de hoje do cliente no aviso de lead", () => {
+  it("soma todo o gasto e os cadastros; o custo por cadastro usa só as campanhas de cadastro", async () => {
+    const { sumTodayCampaigns } = await import("@/modules/meta/creatives");
+    expect(sumTodayCampaigns([
+      { objective: "OUTCOME_LEADS", spend: "100.10", actions: [{ action_type: "lead", value: "4" }] },
+      { objective: "OUTCOME_LEADS", spend: "20", actions: [] },
+      { objective: "OUTCOME_ENGAGEMENT", spend: "50", actions: [{ action_type: "onsite_conversion.messaging_conversation_started_7d", value: "9" }] },
+    ])).toEqual({ leads: 4, spend: 170.1, leadSpend: 120.1 });
+    expect(sumTodayCampaigns([])).toEqual({ leads: 0, spend: 0, leadSpend: 0 });
+  });
+});

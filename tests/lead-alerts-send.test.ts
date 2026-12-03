@@ -100,7 +100,7 @@ describe("alerta instantâneo de lead novo", () => {
     const { service, tables } = fakeService(seed);
     const { sender, sent } = fakeSender();
     const asked: string[] = [];
-    const resolveAdContext = async (input: { adId: string }) => { asked.push(input.adId); return { adName: "CASA NOVA", adsetName: "Goiânia", campaignId: "50001", campaignName: "NOVEMBRO 04", postUrl: "https://www.instagram.com/p/ABC/", today: { leads: 4, spend: 100 } }; };
+    const resolveAdContext = async (input: { adId: string | null }) => { asked.push(input.adId ?? "-"); return { adName: "CASA NOVA", adsetName: "Goiânia", campaignId: "50001", campaignName: "NOVEMBRO 04", postUrl: "https://www.instagram.com/p/ABC/", today: { leads: 4, spend: 150, leadSpend: 100 } }; };
     expect(await notifyNewLead(service, "lead-1", { ...options(sender), resolveAdContext })).toEqual({ sent: 1, failed: 0 });
     expect(asked).toEqual(["777"]);
     const text = sent[0]!.text;
@@ -108,7 +108,7 @@ describe("alerta instantâneo de lead novo", () => {
     expect(text).toContain("• 2º do mês"); // o cadastro de outubro não entra no mês
     expect(text).toContain("🔁 Já se cadastrou antes em 20/10/2026 (mesmo telefone)");
     expect(text).toContain("Instagram · Anúncio pago\n*Anúncio:* CASA NOVA\n🔗 *Post:* https://www.instagram.com/p/ABC/");
-    expect(text).toContain("📊 *HOJE*\n• 4 cadastros\n• R$ 100,00 investidos\n• R$ 25,00 por cadastro");
+    expect(text).toContain("📊 *HOJE*\n• 4 cadastros\n• R$ 150,00 investidos\n• R$ 25,00 por cadastro");
     expect(tables.leads.find(row => row.id === "lead-1")).toMatchObject({ campaign_id: "50001", campaign_name: "NOVEMBRO 04", adset_name: "Goiânia", ad_name: "CASA NOVA" });
   });
   it("sem resposta da Meta, o aviso sai sem as linhas do anúncio", async () => {

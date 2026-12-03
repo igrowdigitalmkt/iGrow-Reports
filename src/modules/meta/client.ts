@@ -501,11 +501,10 @@ export class MetaClient {
     });
   }
 
-  /** Gasto e ações de hoje de uma campanha (dia no fuso da conta de anúncio). Só leitura; mesma atribuição do painel. */
-  async getCampaignTodayInsights(campaignId: string): Promise<MetaAdResultRow | null> {
-    if (!/^\d+$/.test(campaignId)) throw new Error("Campanha Meta inválida.");
-    const rows = await this.getAll<MetaAdResultRow>(`${campaignId}/insights`, { date_preset: "today", fields: "spend,actions", use_unified_attribution_setting: "true", limit: "5" });
-    return rows[0] ?? null;
+  /** Gasto e ações de hoje de cada campanha de uma conta (dia no fuso da conta). Só leitura; mesma atribuição do painel. */
+  async getAccountTodayCampaigns(adAccountId: string): Promise<Array<MetaAdResultRow & { campaign_id?: string; objective?: string }>> {
+    validateAccountId(adAccountId);
+    return this.getAll(`${adAccountId}/insights`, { level: "campaign", date_preset: "today", fields: "campaign_id,objective,spend,actions", use_unified_attribution_setting: "true", limit: "500" });
   }
 
   async listCreatives(adAccountId: string): Promise<MetaCreative[]> {

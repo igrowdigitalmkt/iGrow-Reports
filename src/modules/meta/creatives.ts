@@ -20,6 +20,19 @@ export function toAdResults(row: MetaAdResultRow | undefined): AdResults | null 
   return { spend, impressions: toNumber(row.impressions), linkClicks: toNumber(row.inline_link_clicks), leads, costPerLead: leads > 0 ? Math.round((spend / leads) * 100) / 100 : null };
 }
 
+/** Soma do dia: todo o gasto, os cadastros e o gasto das campanhas de cadastro (objetivo Cadastros ou com cadastro hoje). */
+export function sumTodayCampaigns(rows: Array<MetaAdResultRow & { objective?: string }>): { leads: number; spend: number; leadSpend: number } {
+  let leads = 0, spend = 0, leadSpend = 0;
+  for (const row of rows) {
+    const result = toAdResults(row);
+    if (!result) continue;
+    spend += result.spend; leads += result.leads;
+    if (result.leads > 0 || row.objective === "OUTCOME_LEADS" || row.objective === "LEAD_GENERATION") leadSpend += result.spend;
+  }
+  const cents = (value: number) => Math.round(value * 100) / 100;
+  return { leads, spend: cents(spend), leadSpend: cents(leadSpend) };
+}
+
 export type CampaignCreative = {
   adId: string; name: string; status: string | null; type: "video" | "imagem";
   /** Resultado do anúncio no período consultado (null quando a Meta não devolveu entrega). */

@@ -69,7 +69,7 @@ async function deliver(sender: MessageSender | null, recipient: Pick<AlertRecipi
   return report.sent ? { ok: true } : { ok: false, error: report.errors[0]?.replace(/^[^:]*: /, "") ?? "o WhatsApp não aceitou a mensagem" };
 }
 
-export type AdContextResolver = (input: { agencyId: string; clientId: string; adId: string }) => Promise<LeadAdContext | null>;
+export type AdContextResolver = (input: { agencyId: string; clientId: string; adId: string | null }) => Promise<LeadAdContext | null>;
 const AD_CONTEXT_TIMEOUT_MS = 10_000;
 const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T) => Promise.race([promise.catch(() => fallback), new Promise<T>(resolve => setTimeout(() => resolve(fallback), ms))]);
 
@@ -99,7 +99,7 @@ async function leadHistory(service: Service, clientId: string, lead: AlertLead, 
 /**
  * Aviso instantâneo de um lead novo para quem está configurado para receber na hora (e cujo filtro de campanha/formulário combina).
  * Cada lead gera no máximo um aviso por pessoa; lead antigo (achado depois na conferência com a Meta) não gera aviso.
- * Lead de anúncio: busca na Meta o nome do anúncio, a campanha, o link do post e os números de hoje (e guarda os nomes no lead).
+ * Busca na Meta o anúncio do lead (nome, campanha, link do post; os nomes ficam guardados no lead) e os números de hoje do cliente.
  */
 export async function notifyNewLead(service: Service, leadId: string, options: { resolveSender?: SenderResolver; resolveAdContext?: AdContextResolver; now?: Date; pause?: () => number } = {}): Promise<{ sent: number; failed: number }> {
   const now = options.now ?? new Date();
@@ -117,9 +117,8 @@ export async function notifyNewLead(service: Service, leadId: string, options: {
   if (!candidates.length) return result;
 
   let lead = found;
-  const context = lead.adId && (lead.channel ?? "form") === "form"
-    ? await withTimeout((options.resolveAdContext ?? getLeadAdContext)({ agencyId, clientId, adId: lead.adId }), AD_CONTEXT_TIMEOUT_MS, null)
-    : null;
+  // Anúncio do lead (lead de formulário) e números de hoje do cliente (qualquer lead).
+  const context = await withTimeout((options.resolveAdContext ?? getLeadAdContext)({ agencyId, clientId, adId: (lead.channel ?? "form") === "form" ? lead.adId ?? null : null }), AD_CONTEXT_TIMEOUT_MS, null);
   if (context) {
     lead = { ...lead, campaignId: lead.campaignId ?? context.campaignId, campaignName: lead.campaignName ?? context.campaignName, adsetName: lead.adsetName ?? context.adsetName, adName: lead.adName ?? context.adName };
     // Nomes que a Meta não mandou junto do lead ficam guardados (quadro de leads e filtro por campanha).
