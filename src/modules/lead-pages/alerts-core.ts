@@ -100,18 +100,6 @@ export type InstantExtras = {
 
 const brl = (value: number) => `R$ ${value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-/** Telefone que não parece completo: Brasil sem DDD, celular sem o 9 inicial ou fixo que não começa com 2 a 5; fora do Brasil, menos de 8 ou mais de 15 dígitos. */
-export function phoneLooksIncomplete(phone: string | null): boolean {
-  if (!phone) return false;
-  const digits = phone.replace(/\D/g, "");
-  const brazil = phone.trim().startsWith("+55") || (!phone.trim().startsWith("+") && (digits.length <= 11 || digits.startsWith("55")));
-  if (!brazil) return digits.length < 8 || digits.length > 15;
-  const national = phone.trim().startsWith("+55") || (digits.startsWith("55") && digits.length >= 12) ? digits.slice(2) : digits;
-  if (national.length === 11) return national[2] !== "9";
-  // 10 dígitos: fixo (começa com 2 a 5); começando com 6 a 9 é celular sem o 9.
-  return national.length !== 10 || !/[2-5]/.test(national[2] ?? "");
-}
-
 /** "Qual é seu interesse?" → sem dois-pontos; "Cidade" → "Cidade:". */
 const questionLine = (item: { question: string; answer: string }) => {
   const question = clip(item.question, 90);
@@ -141,7 +129,6 @@ export function formatInstantMessage(input: { clientName: string; lead: AlertLea
     const before = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(extras.previous.createdTime));
     lines.push(`🔁 Já se cadastrou antes em ${before} (mesmo ${extras.previous.by})`);
   }
-  if (phoneLooksIncomplete(lead.phone)) lines.push("⚠️ Telefone parece incompleto, confira antes de ligar");
 
   if (lead.channel === "whatsapp" || lead.channel === "instagram") {
     if (lead.firstMessage) lines.push("", "💬 *PRIMEIRA MENSAGEM*", `“${clip(lead.firstMessage, 300)}”`);

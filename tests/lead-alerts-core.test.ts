@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  canReceive, dueDigestSlots, formatDigestMessage, formatInstantMessage, formatTestMessage, isFreshLead, phoneLooksIncomplete, matchesRecipient, normalizeAlertPhone, parseSendTimes, parseWeekdays,
+  canReceive, dueDigestSlots, formatDigestMessage, formatInstantMessage, formatTestMessage, isFreshLead, matchesRecipient, normalizeAlertPhone, parseSendTimes, parseWeekdays,
   type AlertLead,
 } from "@/modules/lead-pages/alerts-core";
 
@@ -86,9 +86,9 @@ describe("mensagens", () => {
       "📊 *HOJE*", "• 12 cadastros", "• R$ 248,30 investidos", "• R$ 20,69 por cadastro",
     ].join("\n"));
   });
-  it("sem os complementos, mostra só o que o lead tem; telefone incompleto ganha aviso", () => {
+  it("sem os complementos, mostra só o que o lead tem; nunca avisa sobre telefone incompleto", () => {
     const text = formatInstantMessage({ clientName: "RM", lead: lead({ phone: "+556299876543", adName: null }) });
-    expect(text).toContain("⚠️ Telefone parece incompleto");
+    expect(text).not.toContain("⚠️");
     expect(text).not.toContain("lead de hoje");
     expect(text).not.toContain("📊");
     expect(text).not.toContain("Já se cadastrou");
@@ -96,15 +96,6 @@ describe("mensagens", () => {
     const organic = formatInstantMessage({ clientName: "RM", lead: lead({ adName: null }), extras: { isOrganic: true, today: { leads: 0, spend: 0 } } });
     expect(organic).toContain("Instagram · Orgânico");
     expect(organic).not.toContain("📊");
-  });
-  it("telefone incompleto: sem DDD, celular sem o 9, número curto", () => {
-    expect(phoneLooksIncomplete("+5562998765432")).toBe(false);
-    expect(phoneLooksIncomplete("+556232345678")).toBe(false);
-    expect(phoneLooksIncomplete("+55998765432")).toBe(true);
-    expect(phoneLooksIncomplete("+5562898765432")).toBe(true);
-    expect(phoneLooksIncomplete("62998765432")).toBe(false);
-    expect(phoneLooksIncomplete("+14155550123")).toBe(false);
-    expect(phoneLooksIncomplete(null)).toBe(false);
   });
   it("com o @ do Instagram, o aviso e o resumo mostram o usuário junto do telefone", () => {
     const withHandle = lead({ handle: "ana.souza" });
