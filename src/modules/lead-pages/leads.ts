@@ -90,8 +90,18 @@ export function prettyAnswer(value: string): string {
   return spaced ? spaced[0]!.toUpperCase() + spaced.slice(1) : value;
 }
 
-/** "você_tem_interesse_em_visitar?" → "Você tem interesse em visitar?" */
+/** Nomes das perguntas padrão da Meta, que chegam em inglês e em código. */
+const STANDARD_QUESTIONS: Record<string, string> = {
+  city: "Cidade", state: "Estado", province: "Estado", country: "País", zip_code: "CEP", post_code: "CEP", zip: "CEP", street_address: "Endereço",
+  date_of_birth: "Data de nascimento", gender: "Gênero", marital_status: "Estado civil", relationship_status: "Situação amorosa", military_status: "Situação militar",
+  company_name: "Empresa", job_title: "Cargo", work_email: "E-mail do trabalho", work_phone_number: "Telefone do trabalho", cpf: "CPF", national_id: "Documento",
+  first_name: "Nome", last_name: "Sobrenome",
+};
+
+/** "você_tem_interesse_em_visitar?" → "Você tem interesse em visitar?"; perguntas padrão da Meta ("city") → "Cidade". */
 export function prettyQuestion(label: string): string {
+  const standard = STANDARD_QUESTIONS[label.trim().toLowerCase()];
+  if (standard) return standard;
   const spaced = label.replace(/_+/g, " ").trim();
   return spaced ? spaced[0]!.toUpperCase() + spaced.slice(1) : label;
 }

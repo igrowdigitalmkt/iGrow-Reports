@@ -20,6 +20,7 @@ function fakeService(seed: Record<string, Row[]>) {
     let max = Infinity;
     let sort: { column: string; ascending: boolean } | null = null;
     let returning = false;
+    let counting = false;
     const rows = () => { let list = (tables[table] ?? []).filter(row => tests.every(test => test(row))); if (sort) { const { column, ascending } = sort; list = [...list].sort((a, b) => (String(a[column]) < String(b[column]) ? -1 : String(a[column]) > String(b[column]) ? 1 : 0) * (ascending ? 1 : -1)); } return list.slice(0, max); };
     const unique = (row: Row) => table === "lead_alert_deliveries" && (tables[table] ?? []).some(other =>
       (row.kind === "instant" && other.kind === "instant" && other.recipient_id === row.recipient_id && other.lead_id === row.lead_id)
@@ -32,15 +33,18 @@ function fakeService(seed: Record<string, Row[]>) {
         return { data: returning ? [row] : null, error: null };
       }
       if (mode === "update") { const hit = rows(); hit.forEach(row => Object.assign(row, payload)); return { data: returning ? hit.map(row => ({ id: row.id })) : null, error: null }; }
+      if (counting) return { data: null, count: rows().length, error: null };
       return { data: rows(), error: null };
     };
     const builder: Record<string, unknown> = {
-      select: () => { returning = true; return builder; },
+      select: (_columns?: string, opts?: { head?: boolean }) => { returning = true; counting = !!opts?.head; return builder; },
       insert: (value: Row) => { mode = "insert"; payload = value; returning = false; return builder; },
       update: (value: Row) => { mode = "update"; payload = value; returning = false; return builder; },
       eq: (column: string, value: unknown) => { tests.push(row => row[column] === value); return builder; },
       in: (column: string, values: unknown[]) => { tests.push(row => values.includes(row[column])); return builder; },
       ilike: (column: string, pattern: string) => { const part = pattern.replaceAll("%", "").toLowerCase(); tests.push(row => String(row[column] ?? "").toLowerCase().includes(part)); return builder; },
+      neq: (column: string, value: unknown) => { tests.push(row => row[column] !== value); return builder; },
+      lt: (column: string, value: string) => { tests.push(row => String(row[column]) < value); return builder; },
       gt: (column: string, value: string) => { tests.push(row => String(row[column]) > value); return builder; },
       gte: (column: string, value: string) => { tests.push(row => String(row[column]) >= value); return builder; },
       lte: (column: string, value: string) => { tests.push(row => String(row[column]) <= value); return builder; },
@@ -85,6 +89,37 @@ describe("alerta instantâneo de lead novo", () => {
     expect(sent[0]!.text).toContain("Eduardo Melo");
     expect(sent[0]!.text).toContain("RM Imobiliária");
     expect(tables.lead_alert_deliveries[0]).toMatchObject({ recipient_id: "r1", lead_id: "lead-1", kind: "instant", status: "sent", error: null });
+  });
+  it("lead de anúncio: busca anúncio, post e números de hoje, guarda os nomes, conta a posição e acusa cadastro repetido", async () => {
+    const seed = base();
+    seed.leads = [
+      lead({ id: "old", phone: "+5586995560428", created_time: "2026-10-20T12:00:00.000Z" }),
+      lead({ id: "earlier", phone: "+5511900000000", created_time: "2026-11-05T11:00:00.000Z" }),
+      lead({ campaign_id: null, campaign_name: null, adset_name: null, ad_name: null, ad_id: "777", is_organic: false }),
+    ];
+    const { service, tables } = fakeService(seed);
+    const { sender, sent } = fakeSender();
+    const asked: string[] = [];
+    const resolveAdContext = async (input: { adId: string }) => { asked.push(input.adId); return { adName: "CASA NOVA", adsetName: "Goiânia", campaignId: "50001", campaignName: "NOVEMBRO 04", postUrl: "https://www.instagram.com/p/ABC/", today: { leads: 4, spend: 100 } }; };
+    expect(await notifyNewLead(service, "lead-1", { ...options(sender), resolveAdContext })).toEqual({ sent: 1, failed: 0 });
+    expect(asked).toEqual(["777"]);
+    const text = sent[0]!.text;
+    expect(text).toContain("• 2º lead de hoje");
+    expect(text).toContain("• 2º do mês"); // o cadastro de outubro não entra no mês
+    expect(text).toContain("🔁 Já se cadastrou antes em 20/10/2026 (mesmo telefone)");
+    expect(text).toContain("Instagram · Anúncio pago\n*Anúncio:* CASA NOVA\n🔗 *Post:* https://www.instagram.com/p/ABC/");
+    expect(text).toContain("📊 *HOJE*\n• 4 cadastros\n• R$ 100,00 investidos\n• R$ 25,00 por cadastro");
+    expect(tables.leads.find(row => row.id === "lead-1")).toMatchObject({ campaign_id: "50001", campaign_name: "NOVEMBRO 04", adset_name: "Goiânia", ad_name: "CASA NOVA" });
+  });
+  it("sem resposta da Meta, o aviso sai sem as linhas do anúncio", async () => {
+    const seed = base();
+    seed.leads = [lead({ ad_id: "777" })];
+    const { service } = fakeService(seed);
+    const { sender, sent } = fakeSender();
+    expect(await notifyNewLead(service, "lead-1", { ...options(sender), resolveAdContext: async () => { throw new Error("Meta fora"); } })).toEqual({ sent: 1, failed: 0 });
+    expect(sent[0]!.text).not.toContain("🔗");
+    expect(sent[0]!.text).not.toContain("📊");
+    expect(sent[0]!.text).toContain("*Anúncio:* Vídeo 1");
   });
   it("o mesmo lead nunca gera dois avisos para a mesma pessoa (webhook repetido)", async () => {
     const { service } = fakeService(base());

@@ -12,6 +12,8 @@ export type AlertLead = {
   formId: string | null; formName: string; platform: string | null; answers: { question: string; answer: string }[]; createdTime: string;
   /** Canal do lead (form quando ausente) e primeira mensagem, para leads de WhatsApp. */
   channel?: "form" | "whatsapp" | "instagram"; firstMessage?: string | null; handle?: string | null;
+  /** Código do anúncio e se veio sem anúncio (orgânico), como a Meta informou. */
+  adId?: string | null; isOrganic?: boolean | null;
 };
 
 /** "(91) 98074-8371", "91980748371", "+55 91 98074-8371" → "+5591980748371"; sem DDI assume Brasil. Inválido → null. */
@@ -74,7 +76,6 @@ export function dueDigestSlots(recipient: Pick<AlertRecipient, "mode" | "sendTim
 }
 
 const clip = (value: string, max: number) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
-const waLink = (phone: string) => `https://wa.me/${phone.replace(/\D/g, "")}`;
 const FOOTER = "—\nAviso automático da Groow Ads. Para parar de receber, responda PARAR.";
 
 function origin(lead: AlertLead): string | null {
@@ -83,20 +84,89 @@ function origin(lead: AlertLead): string | null {
   return parts.length ? `${platform ? `${platform} · ` : ""}${clip(parts.join(" › "), 160)}` : platform;
 }
 
+/** Complementos do aviso instantâneo, calculados no envio. Cada linha só aparece quando a informação existe. */
+export type InstantExtras = {
+  timezone?: string;
+  /** Posição do lead no dia e no mês (todos os leads do cliente, até este). */
+  dayCount?: number | null; monthCount?: number | null;
+  /** Cadastro anterior com o mesmo telefone ou e-mail. */
+  previous?: { createdTime: string; by: "telefone" | "e-mail" } | null;
+  isOrganic?: boolean | null;
+  /** Anúncio e post vindos da Meta pelo código do anúncio. */
+  adName?: string | null; postUrl?: string | null;
+  /** Números de hoje da campanha do lead (Meta). */
+  today?: { leads: number; spend: number } | null;
+};
+
+const brl = (value: number) => `R$ ${value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Telefone que não parece completo: Brasil sem DDD, celular sem o 9 inicial ou fixo que não começa com 2 a 5; fora do Brasil, menos de 8 ou mais de 15 dígitos. */
+export function phoneLooksIncomplete(phone: string | null): boolean {
+  if (!phone) return false;
+  const digits = phone.replace(/\D/g, "");
+  const brazil = phone.trim().startsWith("+55") || (!phone.trim().startsWith("+") && (digits.length <= 11 || digits.startsWith("55")));
+  if (!brazil) return digits.length < 8 || digits.length > 15;
+  const national = phone.trim().startsWith("+55") || (digits.startsWith("55") && digits.length >= 12) ? digits.slice(2) : digits;
+  if (national.length === 11) return national[2] !== "9";
+  // 10 dígitos: fixo (começa com 2 a 5); começando com 6 a 9 é celular sem o 9.
+  return national.length !== 10 || !/[2-5]/.test(national[2] ?? "");
+}
+
+/** "Qual é seu interesse?" → sem dois-pontos; "Cidade" → "Cidade:". */
+const questionLine = (item: { question: string; answer: string }) => {
+  const question = clip(item.question, 90);
+  return `• ${/[?:]$/.test(question) ? question : `${question}:`} ${clip(item.answer, 200)}`;
+};
+
 /** Mensagem de um lead novo (aviso instantâneo). */
-export function formatInstantMessage(input: { clientName: string; lead: AlertLead }): string {
+export function formatInstantMessage(input: { clientName: string; lead: AlertLead; extras?: InstantExtras }): string {
   const { lead } = input;
-  const lines = [`🔔 *Novo lead* · ${input.clientName}`, "", `*${lead.name ? clip(lead.name, 80) : "Sem nome"}*`];
+  const extras = input.extras ?? {};
+  const timezone = extras.timezone ?? "America/Sao_Paulo";
+  const created = new Date(lead.createdTime);
+  const lines = [`🔔 *NOVO LEAD* · ${input.clientName}`];
+  if (!Number.isNaN(created.getTime())) {
+    const day = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, day: "2-digit", month: "2-digit", year: "numeric" }).format(created);
+    const time = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, hour: "2-digit", minute: "2-digit" }).format(created);
+    lines.push(`🗓️ ${day} às ${time}`);
+  }
+  if (extras.dayCount) lines.push(`• ${extras.dayCount}º lead de hoje`);
+  if (extras.monthCount) lines.push(`• ${extras.monthCount}º do mês`);
+
+  lines.push("", `*${lead.name ? clip(lead.name, 80) : "Sem nome"}*`);
   if (lead.phone) lines.push(`📱 ${formatPhone(lead.phone)}`);
   if (lead.handle) lines.push(`📷 @${clip(lead.handle, 40)} · instagram.com/${clip(lead.handle, 40)}`);
   if (lead.email) lines.push(`✉️ ${clip(lead.email, 80)}`);
-  const from = origin(lead);
-  if (from) lines.push(`📣 ${from}`);
-  if (lead.channel === "whatsapp" || lead.channel === "instagram") { if (lead.firstMessage) lines.push(`💬 “${clip(lead.firstMessage, 160)}”`); }
-  else if (lead.formName) lines.push(`📝 ${clip(lead.formName, 80)}`);
-  for (const item of lead.answers.slice(0, 4)) lines.push(`• ${clip(item.question, 70)} ${clip(item.answer, 100)}`);
-  if (lead.phone) lines.push("", `👉 Chamar agora: ${waLink(lead.phone)}`);
-  lines.push("", FOOTER);
+  if (extras.previous) {
+    const before = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(extras.previous.createdTime));
+    lines.push(`🔁 Já se cadastrou antes em ${before} (mesmo ${extras.previous.by})`);
+  }
+  if (phoneLooksIncomplete(lead.phone)) lines.push("⚠️ Telefone parece incompleto, confira antes de ligar");
+
+  if (lead.channel === "whatsapp" || lead.channel === "instagram") {
+    if (lead.firstMessage) lines.push("", "💬 *PRIMEIRA MENSAGEM*", `“${clip(lead.firstMessage, 300)}”`);
+  } else if (lead.formName || lead.answers.length) {
+    lines.push("", "📝 *RESPOSTA DO FORMULÁRIO*");
+    if (lead.formName) lines.push(`_${clip(lead.formName, 80)}_`);
+    for (const item of lead.answers.slice(0, 20)) lines.push(questionLine(item));
+  }
+
+  const channel = lead.channel === "whatsapp" ? "WhatsApp" : lead.channel === "instagram" ? "Instagram Direct" : platformLabel(lead.platform);
+  const adName = extras.adName ?? lead.adName;
+  const kind = extras.isOrganic === true ? "Orgânico" : extras.isOrganic === false || adName ? "Anúncio pago" : null;
+  const source = [channel, kind].filter(Boolean).join(" · ");
+  if (source || adName || extras.postUrl) {
+    lines.push("", "📣 *DE ONDE VEIO*");
+    if (source) lines.push(source);
+    if (adName) lines.push(`*Anúncio:* ${clip(adName, 120)}`);
+    if (extras.postUrl) lines.push(`🔗 *Post:* ${extras.postUrl}`);
+  }
+
+  if (extras.today && extras.today.spend > 0) {
+    const { leads, spend } = extras.today;
+    lines.push("", "📊 *HOJE*", `• ${leads} ${leads === 1 ? "cadastro" : "cadastros"}`, `• ${brl(spend)} investidos`);
+    if (leads > 0) lines.push(`• ${brl(spend / leads)} por cadastro`);
+  }
   return lines.join("\n");
 }
 

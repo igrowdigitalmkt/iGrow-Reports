@@ -12,12 +12,12 @@ const lead: AlertLead = {
 describe("alerta de lead por WhatsApp", () => {
   it("mostra o canal e a primeira mensagem, sem linha de formulário", () => {
     const text = formatInstantMessage({ clientName: "Colégio Crescer", lead });
-    expect(text).toContain("📣 WhatsApp");
-    expect(text).toContain("💬 “Olá, quero saber o valor”");
+    expect(text).toContain("📣 *DE ONDE VEIO*\nWhatsApp");
+    expect(text).toContain("💬 *PRIMEIRA MENSAGEM*\n“Olá, quero saber o valor”");
     expect(text).not.toContain("📝");
   });
-  it("lead com anúncio identificado mostra a origem junto do canal", () => {
+  it("lead com anúncio identificado mostra o anúncio abaixo do canal", () => {
     const text = formatInstantMessage({ clientName: "Colégio Crescer", lead: { ...lead, campaignName: "Matrículas 2027", adName: "Vídeo 1" } });
-    expect(text).toContain("📣 WhatsApp · Matrículas 2027 › Vídeo 1");
+    expect(text).toContain("WhatsApp · Anúncio pago\n*Anúncio:* Vídeo 1");
   });
 });

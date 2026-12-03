@@ -5,8 +5,10 @@ import { createQrSender } from "@/modules/whatsapp-qr/server";
 import { splitLeadFields } from "./leads";
 import {
   canReceive, dueDigestSlots, formatDigestMessage, formatInstantMessage, formatTestMessage, isFreshLead, matchesRecipient,
-  type AlertLead, type AlertRecipient,
+  type AlertLead, type AlertRecipient, type InstantExtras,
 } from "./alerts-core";
+import { localDate, zonedInstant } from "@/modules/automations/schedule";
+import { getLeadAdContext, type LeadAdContext } from "@/modules/meta/server";
 import { fallbackFormName } from "./hub-types";
 import type { Service } from "./hub-query";
 
@@ -32,7 +34,7 @@ export async function loadAlertLeads(service: Service, clientId: string, filter:
   const pageIds = (pages.data ?? []).map(page => page.id);
   if (pages.error) return null;
   if (!pageIds.length) return [];
-  let query = service.from("leads").select("id,name,phone,email,form_id,channel,first_message,handle,field_data,created_time,campaign_id,campaign_name,adset_name,ad_name,platform").in("lead_page_id", pageIds).order("created_time", { ascending: true }).limit(filter.limit ?? 200);
+  let query = service.from("leads").select("id,name,phone,email,form_id,channel,first_message,handle,field_data,created_time,campaign_id,campaign_name,adset_name,ad_name,platform,ad_id,is_organic").in("lead_page_id", pageIds).order("created_time", { ascending: true }).limit(filter.limit ?? 200);
   if (filter.leadId) query = query.eq("id", filter.leadId);
   if (filter.after) query = query.gt("created_time", filter.after.toISOString());
   if (filter.until) query = query.lte("created_time", filter.until.toISOString());
@@ -42,7 +44,7 @@ export async function loadAlertLeads(service: Service, clientId: string, filter:
   return (rows.data ?? []).map(row => {
     const { fields, answers } = splitLeadFields(row.field_data);
     return { id: row.id, name: row.name ?? fields.name, phone: row.phone ?? fields.phone, email: row.email ?? fields.email, campaignId: row.campaign_id, campaignName: row.campaign_name,
-      adsetName: row.adset_name, adName: row.ad_name, formId: row.form_id, formName: row.form_id ? (nameOf.get(row.form_id) ?? fallbackFormName(row.form_id)) : "", platform: row.platform, answers, createdTime: row.created_time, channel: row.channel, firstMessage: row.first_message, handle: row.handle ?? fields.handle };
+      adsetName: row.adset_name, adName: row.ad_name, formId: row.form_id, formName: row.form_id ? (nameOf.get(row.form_id) ?? fallbackFormName(row.form_id)) : "", platform: row.platform, answers, createdTime: row.created_time, channel: row.channel, firstMessage: row.first_message, handle: row.handle ?? fields.handle, adId: row.ad_id, isOrganic: row.is_organic };
   });
 }
 
@@ -67,11 +69,39 @@ async function deliver(sender: MessageSender | null, recipient: Pick<AlertRecipi
   return report.sent ? { ok: true } : { ok: false, error: report.errors[0]?.replace(/^[^:]*: /, "") ?? "o WhatsApp não aceitou a mensagem" };
 }
 
+export type AdContextResolver = (input: { agencyId: string; clientId: string; adId: string }) => Promise<LeadAdContext | null>;
+const AD_CONTEXT_TIMEOUT_MS = 10_000;
+const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T) => Promise.race([promise.catch(() => fallback), new Promise<T>(resolve => setTimeout(() => resolve(fallback), ms))]);
+
+/** Posição do lead no dia e no mês (todos os leads do cliente) e cadastro anterior com o mesmo telefone ou e-mail. Falha de leitura só omite a linha. */
+async function leadHistory(service: Service, clientId: string, lead: AlertLead, timezone: string): Promise<Pick<InstantExtras, "dayCount" | "monthCount" | "previous">> {
+  const pages = await service.from("lead_pages").select("id").eq("client_id", clientId);
+  const pageIds = (pages.data ?? []).map(page => page.id);
+  if (pages.error || !pageIds.length) return {};
+  const created = new Date(lead.createdTime);
+  const day = localDate(created, timezone);
+  const count = async (from: Date) => {
+    const { count: total, error } = await service.from("leads").select("id", { count: "exact", head: true }).in("lead_page_id", pageIds).gte("created_time", from.toISOString()).lte("created_time", created.toISOString());
+    return error ? null : total;
+  };
+  const earlier = async (column: "phone" | "email", value: string | null) => {
+    if (!value) return null;
+    const { data } = await service.from("leads").select("created_time").in("lead_page_id", pageIds).eq(column, value).neq("id", lead.id).lt("created_time", created.toISOString()).order("created_time", { ascending: false }).limit(1);
+    return data?.[0]?.created_time ?? null;
+  };
+  const [dayCount, monthCount, byPhone, byEmail] = await Promise.all([
+    count(zonedInstant(day, "00:00", timezone)), count(zonedInstant(`${day.slice(0, 8)}01`, "00:00", timezone)), earlier("phone", lead.phone), earlier("email", lead.email),
+  ]);
+  const previous = byPhone ? { createdTime: byPhone, by: "telefone" as const } : byEmail ? { createdTime: byEmail, by: "e-mail" as const } : null;
+  return { dayCount, monthCount, previous };
+}
+
 /**
  * Aviso instantâneo de um lead novo para quem está configurado para receber na hora (e cujo filtro de campanha/formulário combina).
  * Cada lead gera no máximo um aviso por pessoa; lead antigo (achado depois na conferência com a Meta) não gera aviso.
+ * Lead de anúncio: busca na Meta o nome do anúncio, a campanha, o link do post e os números de hoje (e guarda os nomes no lead).
  */
-export async function notifyNewLead(service: Service, leadId: string, options: { resolveSender?: SenderResolver; now?: Date; pause?: () => number } = {}): Promise<{ sent: number; failed: number }> {
+export async function notifyNewLead(service: Service, leadId: string, options: { resolveSender?: SenderResolver; resolveAdContext?: AdContextResolver; now?: Date; pause?: () => number } = {}): Promise<{ sent: number; failed: number }> {
   const now = options.now ?? new Date();
   const result = { sent: 0, failed: 0 };
   const link = await service.from("leads").select("lead_page_id").eq("id", leadId).maybeSingle();
@@ -79,15 +109,33 @@ export async function notifyNewLead(service: Service, leadId: string, options: {
   const page = await service.from("lead_pages").select("agency_id,client_id").eq("id", link.data.lead_page_id).maybeSingle();
   if (!page.data?.client_id) return result;
   const { agency_id: agencyId, client_id: clientId } = page.data;
-  const [lead] = (await loadAlertLeads(service, clientId, { leadId })) ?? [];
-  if (!lead || !isFreshLead(lead.createdTime, now)) return result;
+  const [found] = (await loadAlertLeads(service, clientId, { leadId })) ?? [];
+  if (!found || !isFreshLead(found.createdTime, now)) return result;
   const rows = await service.from("lead_alert_recipients").select(RECIPIENT_COLUMNS).eq("client_id", clientId).eq("agency_id", agencyId).is("removed_at", null);
   if (rows.error) return result;
-  const targets = (rows.data as RecipientRow[]).map(toRecipient).filter(recipient => recipient.mode === "instant" && canReceive(recipient) && matchesRecipient(recipient, lead));
+  const candidates = (rows.data as RecipientRow[]).map(toRecipient).filter(recipient => recipient.mode === "instant" && canReceive(recipient));
+  if (!candidates.length) return result;
+
+  let lead = found;
+  const context = lead.adId && (lead.channel ?? "form") === "form"
+    ? await withTimeout((options.resolveAdContext ?? getLeadAdContext)({ agencyId, clientId, adId: lead.adId }), AD_CONTEXT_TIMEOUT_MS, null)
+    : null;
+  if (context) {
+    lead = { ...lead, campaignId: lead.campaignId ?? context.campaignId, campaignName: lead.campaignName ?? context.campaignName, adsetName: lead.adsetName ?? context.adsetName, adName: lead.adName ?? context.adName };
+    // Nomes que a Meta não mandou junto do lead ficam guardados (quadro de leads e filtro por campanha).
+    if (!found.campaignName && context.campaignName) {
+      await service.from("leads").update({ campaign_id: lead.campaignId, campaign_name: lead.campaignName, adset_name: lead.adsetName, ad_name: lead.adName }).eq("id", lead.id).is("campaign_name", null).then(() => undefined, () => undefined);
+    }
+  }
+  const targets = candidates.filter(recipient => matchesRecipient(recipient, lead));
   if (!targets.length) return result;
+  const timezone = targets[0]!.timezone || "America/Sao_Paulo";
+  const history = await leadHistory(service, clientId, lead, timezone).catch(() => ({}));
+  const extras: InstantExtras = { timezone, ...history, isOrganic: lead.isOrganic ?? null, adName: context?.adName ?? null, postUrl: context?.postUrl ?? null, today: context?.today ?? null };
+
   const sender = await (options.resolveSender ?? qrSenderResolver)(agencyId);
   const name = await clientName(service, clientId);
-  const text = formatInstantMessage({ clientName: name, lead });
+  const text = formatInstantMessage({ clientName: name, lead, extras });
   for (const [index, recipient] of targets.entries()) {
     const deliveryId = await claim(service, { recipientId: recipient.id, leadId: lead.id, kind: "instant", slot: null });
     if (!deliveryId) continue;

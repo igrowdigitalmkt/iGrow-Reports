@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  canReceive, dueDigestSlots, formatDigestMessage, formatInstantMessage, formatTestMessage, isFreshLead, matchesRecipient, normalizeAlertPhone, parseSendTimes, parseWeekdays,
+  canReceive, dueDigestSlots, formatDigestMessage, formatInstantMessage, formatTestMessage, isFreshLead, phoneLooksIncomplete, matchesRecipient, normalizeAlertPhone, parseSendTimes, parseWeekdays,
   type AlertLead,
 } from "@/modules/lead-pages/alerts-core";
 
@@ -69,17 +69,42 @@ describe("quem recebe e quando", () => {
 });
 
 describe("mensagens", () => {
-  it("aviso instantâneo traz nome, contato, origem, respostas, link para chamar e como parar", () => {
-    const text = formatInstantMessage({ clientName: "RM Imobiliária", lead: lead() });
-    expect(text).toContain("*Novo lead* · RM Imobiliária");
-    expect(text).toContain("*Eduardo Melo*");
-    expect(text).toContain("(86) 99556-0428");
-    expect(text).toContain("edu@exemplo.com");
-    expect(text).toContain("Instagram · Terras Alphaville III › Público A › Vídeo 1");
-    expect(text).toContain("Qual é seu interesse? Construir para morar");
-    expect(text).toContain("https://wa.me/5586995560428");
-    expect(text).toContain("responda PARAR");
-    expect(text).not.toContain("📷");
+  it("aviso instantâneo segue o modelo aprovado: data, posição, contato, formulário, origem e números de hoje", () => {
+    const text = formatInstantMessage({
+      clientName: "RM Imobiliária",
+      lead: lead({ createdTime: "2026-12-03T17:32:00.000Z", phone: "+5562998765432", formName: "Formulário Terras Alphaville 3", answers: [
+        { question: "Qual é seu interesse no empreendimento?", answer: "Morar" }, { question: "Cidade", answer: "Goiânia" },
+      ] }),
+      extras: { timezone: "America/Sao_Paulo", dayCount: 3, monthCount: 41, previous: { createdTime: "2026-11-18T15:00:00.000Z", by: "telefone" }, isOrganic: false,
+        adName: "CASA NOVA NO TERRAS", postUrl: "https://www.instagram.com/p/ABC/", today: { leads: 12, spend: 248.3 } },
+    });
+    expect(text).toBe([
+      "🔔 *NOVO LEAD* · RM Imobiliária", "🗓️ 03/12/2026 às 14:32", "• 3º lead de hoje", "• 41º do mês", "",
+      "*Eduardo Melo*", "📱 (62) 99876-5432", "✉️ edu@exemplo.com", "🔁 Já se cadastrou antes em 18/11/2026 (mesmo telefone)", "",
+      "📝 *RESPOSTA DO FORMULÁRIO*", "_Formulário Terras Alphaville 3_", "• Qual é seu interesse no empreendimento? Morar", "• Cidade: Goiânia", "",
+      "📣 *DE ONDE VEIO*", "Instagram · Anúncio pago", "*Anúncio:* CASA NOVA NO TERRAS", "🔗 *Post:* https://www.instagram.com/p/ABC/", "",
+      "📊 *HOJE*", "• 12 cadastros", "• R$ 248,30 investidos", "• R$ 20,69 por cadastro",
+    ].join("\n"));
+  });
+  it("sem os complementos, mostra só o que o lead tem; telefone incompleto ganha aviso", () => {
+    const text = formatInstantMessage({ clientName: "RM", lead: lead({ phone: "+556299876543", adName: null }) });
+    expect(text).toContain("⚠️ Telefone parece incompleto");
+    expect(text).not.toContain("lead de hoje");
+    expect(text).not.toContain("📊");
+    expect(text).not.toContain("Já se cadastrou");
+    expect(text).not.toContain("wa.me");
+    const organic = formatInstantMessage({ clientName: "RM", lead: lead({ adName: null }), extras: { isOrganic: true, today: { leads: 0, spend: 0 } } });
+    expect(organic).toContain("Instagram · Orgânico");
+    expect(organic).not.toContain("📊");
+  });
+  it("telefone incompleto: sem DDD, celular sem o 9, número curto", () => {
+    expect(phoneLooksIncomplete("+5562998765432")).toBe(false);
+    expect(phoneLooksIncomplete("+556232345678")).toBe(false);
+    expect(phoneLooksIncomplete("+55998765432")).toBe(true);
+    expect(phoneLooksIncomplete("+5562898765432")).toBe(true);
+    expect(phoneLooksIncomplete("62998765432")).toBe(false);
+    expect(phoneLooksIncomplete("+14155550123")).toBe(false);
+    expect(phoneLooksIncomplete(null)).toBe(false);
   });
   it("com o @ do Instagram, o aviso e o resumo mostram o usuário junto do telefone", () => {
     const withHandle = lead({ handle: "ana.souza" });

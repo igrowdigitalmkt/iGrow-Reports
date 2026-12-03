@@ -170,6 +170,8 @@ describe("formulário com perguntas próprias", () => {
     expect(result.fields).toEqual({ name: "Ana Souza", phone: "86999990001", email: "ana@exemplo.com", handle: null });
     expect(result.answers).toEqual([{ question: "Você tem interesse em visitar o apartamento?", answer: "Sim, sábado" }]);
     expect(prettyQuestion("qual_o_seu_contato?")).toBe("Qual o seu contato?");
+    expect(prettyQuestion("city")).toBe("Cidade");
+    expect(prettyQuestion("date_of_birth")).toBe("Data de nascimento");
   });
   it("não confunde a resposta de teste da Meta com contato e mantém tudo como resposta", async () => {
     const { splitLeadFields } = await import("@/modules/lead-pages/leads");
