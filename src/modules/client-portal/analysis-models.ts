@@ -1,6 +1,6 @@
 export const ANALYSIS_MODELS = [
   { key: "messages", name: "Mensagens", metrics: ["action:onsite_conversion.messaging_conversation_started_7d", "link_clicks", "cpc_link", "ctr_link", "frequency"] },
-  { key: "leads", name: "Leads", metrics: ["action:lead", "action:offsite_conversion.fb_pixel_lead", "link_clicks", "cpc_link", "ctr_link", "frequency"] },
+  { key: "leads", name: "Leads de formulário", metrics: ["action:lead", "action:offsite_conversion.fb_pixel_lead", "link_clicks", "cpc_link", "ctr_link", "frequency"] },
   { key: "sales", name: "Vendas", metrics: ["attributed_revenue", "roas", "action:purchase", "action:offsite_conversion.fb_pixel_purchase", "link_clicks", "frequency"] },
   { key: "awareness", name: "Reconhecimento", metrics: ["frequency", "clicks", "inline_post_engagement", "ctr_link"] },
 ] as const;

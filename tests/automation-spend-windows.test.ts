@@ -76,3 +76,12 @@ describe("envio com janelas de investimento", () => {
     expect(calls.filter(call => call.name === "service_client_analytics").map(call => call.args.p_date_from)).toEqual(["2026-12-02", "2026-12-01", "2026-11-03"]);
   });
 });
+
+describe("nome dos leads nos agendamentos", () => {
+  it("a lista de resultados e as tags dizem leads de formulário", async () => {
+    const { messageValues, MESSAGE_VARIABLES } = await import("@/modules/automations/message");
+    expect(messageValues({ clientName: "A", data: getDemoClientAnalytics() }).resultados).toMatch(/• 31 leads de formulário \(/);
+    expect(MESSAGE_VARIABLES.find(variable => variable.key === "leads")?.label).toBe("Leads de formulário");
+    expect(MESSAGE_VARIABLES.find(variable => variable.key === "custo_lead")?.label).toBe("Custo por lead de formulário");
+  });
+});

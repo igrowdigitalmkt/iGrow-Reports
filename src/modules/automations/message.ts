@@ -42,13 +42,13 @@ export const MESSAGE_VARIABLES: MessageVariable[] = [
   { key: "ctr", label: "CTR", group: "Alcance" },
   { key: "resultados", label: "Lista de resultados", group: "Resultados" },
   { key: "conversas", label: "Conversas iniciadas", group: "Resultados" },
-  { key: "leads", label: "Leads", group: "Resultados" },
+  { key: "leads", label: "Leads de formulário", group: "Resultados" },
   { key: "cadastros", label: "Cadastros", group: "Resultados" },
   { key: "compras", label: "Compras", group: "Resultados" },
   { key: "seguidores", label: "Novos seguidores", group: "Resultados" },
   { key: "visitas_perfil", label: "Visitas ao perfil", group: "Resultados" },
   { key: "custo_conversa", label: "Custo por conversa", group: "Custos" },
-  { key: "custo_lead", label: "Custo por lead", group: "Custos" },
+  { key: "custo_lead", label: "Custo por lead de formulário", group: "Custos" },
   { key: "custo_cadastro", label: "Custo por cadastro", group: "Custos" },
   { key: "custo_compra", label: "Custo por compra", group: "Custos" },
   { key: "custo_seguidor", label: "Custo por seguidor", group: "Custos" },
@@ -113,7 +113,7 @@ export const SYSTEM_TEMPLATES: SystemTemplate[] = [
   },
   {
     id: "sistema-leads", name: "Leads e cadastros", segment: "leads", channel: "whatsapp", description: "Para formulários, cadastros e captação de contatos.",
-    body: "Olá, {{nome}}! 📋\n\nCaptação de *{{cliente}}* em {{periodo}}:\n\n✅ Leads: *{{leads}}* (custo de {{custo_lead}} cada)\n📝 Cadastros: *{{cadastros}}* (custo de {{custo_cadastro}} cada)\n💰 Investimento: {{investimento}}\n🖱️ Cliques: {{cliques}} (CTR {{ctr}})\n\nLembrete: quanto mais rápido o primeiro contato, maior a chance de conversão." + OPT_OUT,
+    body: "Olá, {{nome}}! 📋\n\nCaptação de *{{cliente}}* em {{periodo}}:\n\n✅ Leads de formulário: *{{leads}}* (custo de {{custo_lead}} cada)\n📝 Cadastros: *{{cadastros}}* (custo de {{custo_cadastro}} cada)\n💰 Investimento: {{investimento}}\n🖱️ Cliques: {{cliques}} (CTR {{ctr}})\n\nLembrete: quanto mais rápido o primeiro contato, maior a chance de conversão." + OPT_OUT,
   },
   {
     id: "sistema-seguidores", name: "Seguidores e perfil", segment: "seguidores", channel: "whatsapp", description: "Crescimento do Instagram: seguidores e visitas ao perfil.",
@@ -166,7 +166,7 @@ function formatters(currency: string | null) {
 const RESULT_NOUNS: Record<string, string> = {
   messages: "conversas iniciadas",
   profile_visits: "visitas ao perfil",
-  leads: "leads",
+  leads: "leads de formulário",
   registrations: "cadastros concluídos",
   purchases: "compras",
   instagram_profile_follow: "novos seguidores",
