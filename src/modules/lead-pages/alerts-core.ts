@@ -150,7 +150,9 @@ export function formatInstantMessage(input: { clientName: string; lead: AlertLea
   }
 
   if (extras.today && extras.today.spend > 0) {
-    const { leads, spend } = extras.today;
+    // Cadastros = a mesma contagem do "Nº lead de hoje" (registro da plataforma, na hora); a Meta demora a contabilizar e mostrava menos.
+    const spend = extras.today.spend;
+    const leads = extras.dayCount ?? extras.today.leads;
     lines.push("", "📊 *HOJE*", `• ${leads} ${leads === 1 ? "cadastro" : "cadastros"}`, `• ${brl(spend)} investidos`);
     if (leads > 0) lines.push(`• ${brl((extras.today.leadSpend ?? spend) / leads)} por cadastro`);
   }

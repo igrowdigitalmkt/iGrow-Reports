@@ -75,11 +75,11 @@ describe("mensagens", () => {
       lead: lead({ createdTime: "2026-12-03T17:32:00.000Z", phone: "+5562998765432", formName: "Formulário Terras Alphaville 3", answers: [
         { question: "Qual é seu interesse no empreendimento?", answer: "Morar" }, { question: "Cidade", answer: "Goiânia" },
       ] }),
-      extras: { timezone: "America/Sao_Paulo", dayCount: 3, monthCount: 41, previous: { createdTime: "2026-11-18T15:00:00.000Z", by: "telefone" }, isOrganic: false,
+      extras: { timezone: "America/Sao_Paulo", dayCount: 12, monthCount: 41, previous: { createdTime: "2026-11-18T15:00:00.000Z", by: "telefone" }, isOrganic: false,
         adName: "CASA NOVA NO TERRAS", postUrl: "https://www.instagram.com/p/ABC/", today: { leads: 12, spend: 248.3 } },
     });
     expect(text).toBe([
-      "🔔 *NOVO LEAD* · RM Imobiliária", "🗓️ 03/12/2026 às 14:32", "• 3º lead de hoje", "• 41º do mês", "",
+      "🔔 *NOVO LEAD* · RM Imobiliária", "🗓️ 03/12/2026 às 14:32", "• 12º lead de hoje", "• 41º do mês", "",
       "*Eduardo Melo*", "📱 (62) 99876-5432", "✉️ edu@exemplo.com", "🔁 Já se cadastrou antes em 18/11/2026 (mesmo telefone)", "",
       "📝 *RESPOSTA DO FORMULÁRIO*", "_Formulário Terras Alphaville 3_", "• Qual é seu interesse no empreendimento? Morar", "• Cidade: Goiânia", "",
       "📣 *DE ONDE VEIO*", "Instagram · Anúncio pago", "*Anúncio:* CASA NOVA NO TERRAS", "🔗 *Post:* https://www.instagram.com/p/ABC/", "",
@@ -96,6 +96,12 @@ describe("mensagens", () => {
     const organic = formatInstantMessage({ clientName: "RM", lead: lead({ adName: null }), extras: { isOrganic: true, today: { leads: 0, spend: 0 } } });
     expect(organic).toContain("Instagram · Orgânico");
     expect(organic).not.toContain("📊");
+  });
+  it("HOJE usa a mesma contagem do topo, mesmo quando a Meta ainda contou menos", () => {
+    const text = formatInstantMessage({ clientName: "RM", lead: lead(), extras: { dayCount: 2, today: { leads: 1, spend: 73.38, leadSpend: 48.63 } } });
+    expect(text).toContain("• 2º lead de hoje");
+    expect(text).toContain("• 2 cadastros");
+    expect(text.replace(/ /g, " ")).toContain("• R$ 24,32 por cadastro");
   });
   it("com o @ do Instagram, o aviso e o resumo mostram o usuário junto do telefone", () => {
     const withHandle = lead({ handle: "ana.souza" });

@@ -108,7 +108,7 @@ describe("alerta instantâneo de lead novo", () => {
     expect(text).toContain("• 2º do mês"); // o cadastro de outubro não entra no mês
     expect(text).toContain("🔁 Já se cadastrou antes em 20/10/2026 (mesmo telefone)");
     expect(text).toContain("Instagram · Anúncio pago\n*Anúncio:* CASA NOVA\n🔗 *Post:* https://www.instagram.com/p/ABC/");
-    expect(text).toContain("📊 *HOJE*\n• 4 cadastros\n• R$ 150,00 investidos\n• R$ 25,00 por cadastro");
+    expect(text).toContain("📊 *HOJE*\n• 2 cadastros\n• R$ 150,00 investidos\n• R$ 50,00 por cadastro");
     expect(tables.leads.find(row => row.id === "lead-1")).toMatchObject({ campaign_id: "50001", campaign_name: "NOVEMBRO 04", adset_name: "Goiânia", ad_name: "CASA NOVA" });
   });
   it("sem resposta da Meta, o aviso sai sem as linhas do anúncio", async () => {
