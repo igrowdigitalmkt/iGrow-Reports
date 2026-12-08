@@ -179,26 +179,35 @@ export async function executeAutomation(service: Service, automation: ReportAuto
     // {{investimento_mes}} e {{investimento_N}}: o investido em outras janelas, terminando no último dia do relatório. Falha de leitura mostra "—".
     const windows = spendWindowsOf(automation.message_template, run.period.dateTo);
     const metaSpend = async (window: { dateFrom: string; dateTo: string }, accountIds: string[] | null): Promise<number | null> => {
-      const { data: windowPayload, error } = accountIds
-        ? await service.rpc("service_client_analytics_accounts", { p_client_id: automation.client_id, p_date_from: window.dateFrom, p_date_to: window.dateTo, p_account_ids: accountIds })
-        : await service.rpc("service_client_analytics", { p_client_id: automation.client_id, p_date_from: window.dateFrom, p_date_to: window.dateTo });
-      return error || !windowPayload ? null : normalizeClientAnalytics(windowPayload).summary.spend ?? 0;
+      // Banco ocupado no horário dos envios pode estourar o limite de tempo da consulta: tenta mais uma vez.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const { data: windowPayload, error } = accountIds
+          ? await service.rpc("service_client_analytics_accounts", { p_client_id: automation.client_id, p_date_from: window.dateFrom, p_date_to: window.dateTo, p_account_ids: accountIds })
+          : await service.rpc("service_client_analytics", { p_client_id: automation.client_id, p_date_from: window.dateFrom, p_date_to: window.dateTo });
+        if (!error && windowPayload) return normalizeClientAnalytics(windowPayload).summary.spend ?? 0;
+      }
+      return null;
     };
     const googleWindows = new Map(await Promise.all(windows.map(async window => [window.key, google.sections.length
       ? await (options.loadGoogle ?? loadGoogleSections)({ service, agencyId: automation.agency_id, clientId: automation.client_id, dateFrom: window.dateFrom, dateTo: window.dateTo, fresh: true }).catch(() => null)
       : null] as const)));
-    const windowSpend = async (block: ReportBlock | null): Promise<Record<string, number | null>> => Object.fromEntries(await Promise.all(windows.map(async window => {
-      if (block?.platform === "google") {
-        const section = googleWindows.get(window.key)?.sections.find(item => item.id === block.id);
-        return [window.key, section ? section.data.summary.spend ?? 0 : null] as const;
+    // Uma consulta por vez: várias em paralelo disputavam o banco e voltavam "—".
+    const windowSpend = async (block: ReportBlock | null): Promise<Record<string, number | null>> => {
+      const spent: Record<string, number | null> = {};
+      for (const window of windows) {
+        if (block?.platform === "google") {
+          const section = googleWindows.get(window.key)?.sections.find(item => item.id === block.id);
+          spent[window.key] = section ? section.data.summary.spend ?? 0 : null;
+        } else spent[window.key] = await metaSpend(window, block && metaSeparated ? [block.id] : null).catch(() => null);
       }
-      return [window.key, await metaSpend(window, block && metaSeparated ? [block.id] : null).catch(() => null)] as const;
-    })));
+      return spent;
+    };
     const spendWindows = windows.length && !perAccount ? await windowSpend(null) : null;
-    const blocks: AccountBlock[] | null = perAccount && await Promise.all(perAccount.map(async account => ({
+    const blocks: AccountBlock[] | null = perAccount && [];
+    for (const account of perAccount ?? []) blocks!.push({
       name: account.name, platform: PLATFORM_INFO[account.platform].label, data: account.data, balance: account.platform === "meta" && billing ? summarizeBalance(billing.filter(item => item.accountId === account.id)) : null,
       spendWindows: windows.length ? await windowSpend(account) : null,
-    })));
+    });
     const dashboardUrl = options.appUrl ? `${options.appUrl}/cliente/${automation.client_id}` : null;
     // Conta do Google que não respondeu: o cliente recebe o resto do relatório e um aviso, sem silêncio.
     const note = google.failures.length ? `

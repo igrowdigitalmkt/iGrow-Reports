@@ -171,9 +171,26 @@ const RESULT_NOUNS: Record<string, string> = {
   purchases: "compras",
   instagram_profile_follow: "novos seguidores",
   "action:link_click": "cliques no link",
+  "action:post_engagement": "engajamentos com publicações",
+  reach: "pessoas alcançadas na campanha de alcance",
 };
 
 const FOLLOW_KEYS = ["instagram_profile_follow", "action:instagram_profile_follow", "action:onsite_conversion.follow"];
+
+/**
+ * Resultados do período. A Meta às vezes não informa o resultado de alguma campanha (ex.: publicação impulsionada) e aí o total
+ * do período fica desconhecido: nesse caso entram os resultados das campanhas que ela informou, em vez de esconder todos.
+ */
+function periodResults(data: AnalyticsDashboardData) {
+  const sources = data.campaigns.map(campaign => ({ values: campaign.values, level: "campaign" as const, id: campaign.id, accountId: campaign.accountId }));
+  if (data.summary["result:provider_known"] === 1) return resultCostBreakdown(data.summary, sources);
+  const known = sources.filter(source => source.values["result:provider_known"] === 1);
+  const totals: Record<string, number> = { "result:provider_known": 1, spend: 0 };
+  for (const source of known) for (const [key, value] of Object.entries(source.values)) {
+    if (value != null && (key === "spend" || key.startsWith("result:provider:"))) totals[key] = (totals[key] ?? 0) + value;
+  }
+  return resultCostBreakdown(totals, known);
+}
 
 export function messageValues(context: MessageContext): Record<string, string> {
   const data = context.data;
@@ -181,11 +198,14 @@ export function messageValues(context: MessageContext): Record<string, string> {
   const summary = data?.summary ?? {};
   // Um dia e uma conta: o alcance do dia é o alcance do período (sem somar dias nem contas), mesmo sem o agregado da Meta.
   const singleDay = data && data.dateFrom === data.dateTo && data.selectedAccountIds.length === 1 && data.daily.length === 1 ? data.daily[0]!.values : null;
-  const results = data ? resultCostBreakdown(summary, data.campaigns.map(campaign => ({
-    values: campaign.values, level: "campaign" as const, id: campaign.id, accountId: campaign.accountId,
-  }))).sort((a, b) => b.value - a.value) : [];
+  const results = data ? periodResults(data).sort((a, b) => b.value - a.value) : [];
+  // Tipos sem família própria chegam como "result:provider:<tipo>".
+  const plain = (key: string) => key.replace(/^result:provider:/, "");
+  // Alcance como resultado se mede por mil pessoas (por pessoa daria R$ 0,00).
+  const costText = (result: { key: string; cost: number | null }) => result.cost == null ? ""
+    : plain(result.key) === "reach" ? ` (${format.money(result.cost * 1000)} por mil)` : ` (${format.money(result.cost)} cada)`;
   const list = results.length
-    ? results.map(result => `• ${format.integer(result.value)} ${RESULT_NOUNS[result.key] ?? result.label.toLowerCase()}${result.cost != null ? ` (${format.money(result.cost)} cada)` : ""}`).join("\n")
+    ? results.map(result => `• ${format.integer(result.value)} ${RESULT_NOUNS[plain(result.key)] ?? result.label.toLowerCase()}${costText(result)}`).join("\n")
     : "• Sem resultados no período";
   const result = (key: string) => results.find(item => item.key === key);
   const family = (key: string) => format.integer(result(key)?.value ?? (data ? 0 : null));

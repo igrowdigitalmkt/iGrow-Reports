@@ -96,3 +96,21 @@ describe("alcance no agendamento", () => {
     expect(renderMessage("{{alcance}}", { clientName: "A", data: { ...data, selectedAccountIds: ["a1", "a2"] } })).toBe("—");
   });
 });
+
+describe("campanha sem resultado informado pela Meta", () => {
+  it("não esconde os resultados das outras campanhas", async () => {
+    const { messageValues } = await import("@/modules/automations/message");
+    const demo = getDemoClientAnalytics();
+    const campaign = (id: string, values: Record<string, number>) => ({ ...demo.campaigns[0]!, id, values });
+    const data = { ...demo, summary: { spend: 364.2, "result:provider_known": 0 }, campaigns: [
+      campaign("c1", { spend: 278.25, "result:provider_known": 1, "result:provider:action:onsite_conversion.lead_grouped": 13 }),
+      campaign("c2", { spend: 20.15, "result:provider_known": 1, "result:provider:profile_visit_view": 52 }),
+      campaign("c4", { spend: 27.48, "result:provider_known": 1, "result:provider:reach": 23296 }),
+      campaign("c3", { spend: 38.32, "result:provider_known": 0 }),
+    ] };
+    const text = messageValues({ clientName: "A", data }).resultados!.replace(/\u00a0/g, " ");
+    expect(text).toContain("• 13 leads de formulário (R$ 21,40 cada)");
+    expect(text).toContain("• 52 visitas ao perfil (R$ 0,39 cada)");
+    expect(text).toContain("• 23.296 pessoas alcançadas na campanha de alcance (R$ 1,18 por mil)");
+  });
+});
