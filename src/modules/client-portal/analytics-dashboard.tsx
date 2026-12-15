@@ -18,6 +18,7 @@ import { AudienceBreakdowns } from "./audience-breakdowns";
 import { demoAudience } from "./demo-analytics";
 import { BillingSummary } from "./billing-section";
 import { ClientSummary } from "./client-summary";
+import { ConnectAccountsPrompt, hasNoAdConnections } from "./connect-accounts-prompt";
 import { AccountComparison } from "./account-comparison";
 import { AccountInsights } from "./account-insights";
 import type { GoogleSectionView } from "@/modules/google-ads/google-section";
@@ -404,8 +405,9 @@ export function ClientAnalyticsDashboard({
   const retryFailures = useRef({ key: "", count: 0 });
   const [retryRun, setRetryRun] = useState(0);
   const [autoRetry, setAutoRetry] = useState<{ phase: "idle" | "running" | "waiting" | "paused"; lastAt: number | null; nextAt: number | null }>({ phase: "idle", lastAt: null, nextAt: null });
+  const noConnections = hasNoAdConnections({ demo, accounts: data.accounts, googleSections, googleFailures });
   useEffect(() => {
-    if (demo) return;
+    if (demo || noConnections) return;
     const periodKey = `${clientId}|${data.dateFrom}|${data.dateTo}`;
     if (retryFailures.current.key !== periodKey) retryFailures.current = { key: periodKey, count: 0 };
     let cancelled = false;
@@ -452,7 +454,7 @@ export function ClientAnalyticsDashboard({
     };
     document.addEventListener("visibilitychange", resumed);
     return () => { cancelled = true; window.clearTimeout(start); window.clearTimeout(timer); document.removeEventListener("visibilitychange", resumed); };
-  }, [clientId, data.dateFrom, data.dateTo, data.coverage.latestCollectedAt, data.metaAggregate?.collectedAt, baseAnalyticsReady, router, retryRun, demo]);
+  }, [clientId, data.dateFrom, data.dateTo, data.coverage.latestCollectedAt, data.metaAggregate?.collectedAt, baseAnalyticsReady, router, retryRun, demo, noConnections]);
   function retryAutomaticNow() {
     retryFailures.current.count = 0;
     setRetryRun(value => value + 1);
@@ -849,6 +851,14 @@ export function ClientAnalyticsDashboard({
       router.refresh();
     });
   }
+
+  if (noConnections && tab !== "reports") return <section className="analytics-dashboard" aria-label="Painel de desempenho">
+    <div className="analytics-sticky-header"><header className="analytics-header"><div className="analytics-identity">
+      <span className="client-avatar large blue" aria-hidden="true">{clientName.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase()}</span>
+      <div><h1>{clientName}</h1></div>
+    </div></header></div>
+    <ConnectAccountsPrompt clientId={clientId} clientName={clientName} canConnect={sectioned} />
+  </section>;
 
   return <section ref={dashboardRef} className={`analytics-dashboard${navigating ? " is-navigating" : ""}`} aria-label="Painel de desempenho" aria-busy={pending || navigating}>
     <div className="analytics-sticky-header">
