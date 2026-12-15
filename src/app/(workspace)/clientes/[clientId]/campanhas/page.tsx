@@ -6,6 +6,7 @@ import { OpportunitiesPanel, type EntityHint } from "@/modules/campaigns/opportu
 import { billingBlockOf } from "@/modules/billing/guard";
 import { createSupabaseServiceClient } from "@/lib/supabase/service";
 import { loadGoogleCampaignRows } from "@/modules/google-ads/provider";
+import { ConnectAccountsPrompt, hasNoAdConnections } from "@/modules/client-portal/connect-accounts-prompt";
 import { loadCampaignsData, type CampaignsQuery } from "@/modules/campaigns/load";
 
 export const metadata: Metadata = { title: "Campanhas", robots: { index: false, follow: false }, referrer: "no-referrer" };
@@ -34,6 +35,7 @@ export default async function ClientCampaignsPage({ params, searchParams }: { pa
     ? await loadGoogleCampaignRows({ service: googleService, agencyId: context.agency.id, clientId: client.id, dateFrom: data.dateFrom, dateTo: data.dateTo })
       .catch(error => ({ accounts: [], rows: [], metrics: [], readAt: new Date().toISOString(), failures: [{ name: "Google Ads", message: billingBlockOf(error) ? "Atualização ao vivo indisponível enquanto o acesso da organização estiver restrito. Conexão e contas preservadas; os números do Google voltam após a regularização." : "Tente atualizar a página em instantes." }] }))
     : { accounts: [], rows: [], metrics: [], readAt: new Date().toISOString(), failures: [] };
+  if (hasNoAdConnections({ accounts: data.accounts, googleSections: google.accounts, googleFailures: google.failures })) return <ConnectAccountsPrompt clientId={client.id} clientName={client.name} canConnect />;
   // Só nome e gasto CONFIRMADO do período (dados desta tela): servem para mostrar o impacto conhecido das propostas, nunca estimado.
   const entities: Record<string, EntityHint> = {};
   for (const row of data.rows) if (row.level !== "ad") entities[row.id] = { name: row.name, level: row.level, currency: row.currency,

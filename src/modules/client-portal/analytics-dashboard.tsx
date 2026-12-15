@@ -852,7 +852,7 @@ export function ClientAnalyticsDashboard({
     });
   }
 
-  if (noConnections && tab !== "reports") return <section className="analytics-dashboard" aria-label="Painel de desempenho">
+  if (noConnections) return <section className="analytics-dashboard" aria-label="Painel de desempenho">
     <div className="analytics-sticky-header"><header className="analytics-header"><div className="analytics-identity">
       <span className="client-avatar large blue" aria-hidden="true">{clientName.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase()}</span>
       <div><h1>{clientName}</h1></div>
